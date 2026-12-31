@@ -40,6 +40,8 @@ static CAGradientLayer *rim(NSRect bounds, CGFloat radius, CGFloat scale) {
 @property NSView *body;
 @property CAGradientLayer *highlight;
 @property CAShapeLayer *selection;
+@property CALayer *defocus;
+@property CALayer *contrast;
 - (instancetype)initWithFrame:(NSRect)frame radius:(CGFloat)radius opacity:(NSInteger)value;
 - (void)setOpacity:(NSInteger)value;
 - (void)respond;
@@ -55,11 +57,12 @@ static CAGradientLayer *rim(NSRect bounds, CGFloat radius, CGFloat scale) {
     _body.wantsLayer = YES;
     _body.layer.cornerRadius = radius;
     _body.layer.masksToBounds = YES;
+    _body.layer.borderWidth = 0.65;
+    _body.layer.borderColor = [NSColor colorWithWhite:0 alpha:0.16].CGColor;
     if (@available(macOS 26.0, *)) {
         NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:self.bounds];
         glass.style = NSGlassEffectViewStyleClear;
         glass.cornerRadius = radius;
-        glass.contentView = _body;
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
         if (@available(macOS 27.0, *)) glass.effectIsInteractive = radius >= 40;
 #endif
@@ -74,14 +77,37 @@ static CAGradientLayer *rim(NSRect bounds, CGFloat radius, CGFloat scale) {
             [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius] fill];
             return YES;
         }];
-        [blur addSubview:_body];
         _material = blur;
     }
+    // A glass container lifts the material above sibling views, so keep each
+    // lens independent. Vary only the backdrop and keep all content above it.
     [self addSubview:_material];
+    [self addSubview:_body];
 
     CGFloat scale = CWOverlay.screen.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor;
     _highlight = rim(self.bounds, radius, scale);
-    if (_highlight) [_body.layer addSublayer:_highlight];
+    if (_highlight) {
+        [_body.layer addSublayer:_highlight];
+        _material.wantsLayer = YES;
+        // The same Blood mask keeps the refractive edge visible at 1%.
+        // A feathered path adds blur locally under the lettering and symbols.
+        CALayer *lens = [CALayer layer];
+        lens.frame = self.bounds;
+        lens.contents = _highlight.mask.contents;
+        lens.contentsScale = scale;
+        _defocus = [CALayer layer];
+        _defocus.frame = self.bounds;
+        _defocus.shadowOpacity = 0.96;
+        _defocus.shadowOffset = CGSizeZero;
+        _defocus.shadowRadius = 3.2;
+        [lens addSublayer:_defocus];
+        _material.layer.mask = lens;
+        _contrast = [CALayer layer];
+        _contrast.frame = self.bounds;
+        _contrast.shadowRadius = 4;
+        _contrast.shadowOffset = CGSizeZero;
+        [_body.layer insertSublayer:_contrast atIndex:0];
+    }
     _selection = [CAShapeLayer layer];
     _selection.frame = self.bounds;
     CGPathRef path = CGPathCreateWithRoundedRect(NSInsetRect(self.bounds, 2.5, 2.5), radius-2.5, radius-2.5, NULL);
@@ -96,12 +122,41 @@ static CAGradientLayer *rim(NSRect bounds, CGFloat radius, CGFloat scale) {
 }
 
 - (void)setOpacity:(NSInteger)value {
-    NSAppearance *appearance = NSApp.effectiveAppearance;
-    self.body.appearance = appearance;
-    [appearance performAsCurrentDrawingAppearance:^{
-        NSColor *base = [NSColor.windowBackgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-        self.body.layer.backgroundColor = [base colorWithAlphaComponent:cw_glass_density(value)].CGColor;
-    }];
+    CWGlassOptics optics = cw_glass_optics(value);
+    self.body.appearance = NSApp.effectiveAppearance;
+    BOOL dark = [[self.body.effectiveAppearance bestMatchFromAppearancesWithNames:
+        @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
+    NSColor *tint = dark ? [NSColor colorWithSRGBRed:0.23 green:0.26 blue:0.30 alpha:optics.tint]
+                         : [NSColor colorWithSRGBRed:0.72 green:0.76 blue:0.82 alpha:optics.tint];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (self.material.layer.mask) {
+        self.material.layer.mask.backgroundColor = [NSColor colorWithWhite:1 alpha:optics.material].CGColor;
+    } else self.material.alphaValue = optics.material;
+    self.body.layer.backgroundColor = tint.CGColor;
+    self.contrast.shadowColor = (dark ? NSColor.blackColor : NSColor.whiteColor).CGColor;
+    self.contrast.shadowOpacity = optics.contrast;
+    [CATransaction commit];
+}
+
+- (void)layout {
+    [super layout];
+    CGMutablePathRef path = CGPathCreateMutable();
+    for (NSView *child in self.body.subviews) {
+        NSRect rect = child.frame;
+        if ([child isKindOfClass:NSTextField.class]) {
+            NSTextField *field = (NSTextField *)child;
+            CGFloat width = MIN(NSWidth(rect), ceil(field.intrinsicContentSize.width) + 2);
+            if (width <= 2) continue;
+            if (field.alignment == NSTextAlignmentCenter) rect.origin.x += (NSWidth(rect) - width) / 2;
+            if (field.alignment == NSTextAlignmentRight) rect.origin.x += NSWidth(rect) - width;
+            rect.size.width = width;
+        } else if (![child isKindOfClass:NSImageView.class]) continue;
+        CGPathAddRoundedRect(path, NULL, rect, 6, 6);
+    }
+    self.defocus.shadowPath = path;
+    self.contrast.shadowPath = path;
+    CGPathRelease(path);
 }
 
 // The overlay passes clicks through to the foreground app. Drive the spring
@@ -146,6 +201,7 @@ static NSTextField *label(CWPane *pane, NSRect frame, NSString *text, CGFloat si
     field.lineBreakMode = NSLineBreakByTruncatingTail;
     field.maximumNumberOfLines = 1;
     [pane.body addSubview:field];
+    pane.needsLayout = YES;
     return field;
 }
 
@@ -153,20 +209,6 @@ static CWPane *surface(NSRect frame, CGFloat radius) {
     CWPane *pane = [[CWPane alloc] initWithFrame:frame radius:radius opacity:strength];
     [deck addSubview:pane];
     return pane;
-}
-
-static void setupDeck(void) {
-    deck = [[NSView alloc] initWithFrame:CWOverlay.contentView.bounds];
-    deck.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    if (@available(macOS 26.0, *)) {
-        NSGlassEffectContainerView *group = [[NSGlassEffectContainerView alloc] initWithFrame:deck.frame];
-        group.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        group.spacing = 0;
-        group.contentView = deck;
-        [CWOverlay.contentView addSubview:group];
-    } else {
-        [CWOverlay.contentView addSubview:deck];
-    }
 }
 
 void cw_begin(double x, double y, const uint8_t *hex, size_t len, uint64_t opacity) {
@@ -184,7 +226,7 @@ void cw_begin(double x, double y, const uint8_t *hex, size_t len, uint64_t opaci
         CWOverlay.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
             NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
         CWOverlay.animationBehavior = NSWindowAnimationBehaviorNone;
-        setupDeck();
+        deck = CWOverlay.contentView;
     }
     [CWOverlay setFrame:frame display:NO];
     origin = NSMakePoint(x - frame.origin.x, y - frame.origin.y);
@@ -237,6 +279,7 @@ void CWUpdateLight(NSPoint screenPoint) {
 
 void cw_highlight(int64_t index, const uint8_t *text, size_t len) {
     pill.stringValue = CWString(text, len);
+    center.needsLayout = YES;
     highlight(center, index < 0);
     for (NSUInteger i = 0; i < buttons.count; i++) highlight(buttons[i], (int64_t)i == index);
 }
@@ -297,15 +340,17 @@ NSView *CWGlassSample(NSInteger value) {
     canvas.layer.masksToBounds = YES;
     CAGradientLayer *gradient = [CAGradientLayer layer];
     gradient.frame = canvas.bounds;
-    gradient.colors = @[(__bridge id)NSColor.systemTealColor.CGColor,
-                        (__bridge id)NSColor.systemIndigoColor.CGColor,
-                        (__bridge id)NSColor.systemPinkColor.CGColor];
+    gradient.colors = @[(__bridge id)NSColor.whiteColor.CGColor,
+                        (__bridge id)[NSColor colorWithSRGBRed:0.91 green:0.94 blue:1 alpha:1].CGColor,
+                        (__bridge id)NSColor.systemTealColor.CGColor,
+                        (__bridge id)NSColor.systemIndigoColor.CGColor];
+    gradient.locations = @[@0, @0.45, @0.62, @1];
     gradient.startPoint = CGPointMake(0, 0);
     gradient.endPoint = CGPointMake(1, 0.6);
     [canvas.layer addSublayer:gradient];
     for (int i = 0; i < 10; i++) {
         CALayer *stripe = [CALayer layer];
-        stripe.backgroundColor = [NSColor colorWithWhite:1 alpha:0.3].CGColor;
+        stripe.backgroundColor = [NSColor colorWithWhite:i < 5 ? 0.28 : 1 alpha:0.3].CGColor;
         stripe.frame = CGRectMake(i * 32, -12, i % 3 == 0 ? 6 : 1, 100);
         stripe.transform = CATransform3DMakeRotation(-0.4, 0, 0, 1);
         [canvas.layer addSublayer:stripe];
@@ -319,29 +364,37 @@ NSView *CWGlassSample(NSInteger value) {
 
 void CWPreviewOpacity(NSInteger value) { [sample setOpacity:value]; }
 
+static bool checkOptics(CWPane *pane, NSInteger value) {
+    CWGlassOptics optics = cw_glass_optics(value);
+    CGColorRef mask = pane.material.layer.mask.backgroundColor;
+    CGColorRef fill = pane.body.layer.backgroundColor;
+    return mask && fill && fabs(CGColorGetAlpha(mask) - optics.material) < 0.001 &&
+        fabs(CGColorGetAlpha(fill) - optics.tint) < 0.001 &&
+        fabs(pane.contrast.shadowOpacity - optics.contrast) < 0.001 &&
+        pane.body.superview == pane && pane.body.alphaValue == 1.0 &&
+        pane.subviews.lastObject == pane.body;
+}
+
 bool CWCheckSurfaces(NSInteger value) {
     [CWOverlay.contentView layoutSubtreeIfNeeded];
     if (deck.subviews.count != 6 || !card || !center || buttons.count != 4) return false;
-    if (@available(macOS 26.0, *)) {
-        NSGlassEffectContainerView *group = (NSGlassEffectContainerView *)CWOverlay.contentView.subviews.firstObject;
-        if (![group isKindOfClass:NSGlassEffectContainerView.class] || group.contentView != deck) return false;
-    }
-    CGColorRef fill = center.body.layer.backgroundColor;
-    if (!fill || fabs(CGColorGetAlpha(fill) - cw_glass_density(value)) > 0.001) return false;
     for (CWPane *pane in deck.subviews) {
-        if (pane.highlight.superlayer != pane.body.layer || pane.selection.superlayer != pane.body.layer ||
-            !CGColorEqualToColor(fill, pane.body.layer.backgroundColor) ||
-            pane.body.subviews.count == 0 || !NSEqualSizes(pane.bounds.size, pane.body.bounds.size)) return false;
+        if (!checkOptics(pane, value) || pane.highlight.superlayer != pane.body.layer ||
+            pane.selection.superlayer != pane.body.layer || !pane.defocus.shadowPath ||
+            CGPathIsEmpty(pane.defocus.shadowPath) || pane.body.subviews.count == 0 ||
+            !NSEqualSizes(pane.bounds.size, pane.body.bounds.size)) return false;
         if (@available(macOS 26.0, *)) {
             if (![pane.material isKindOfClass:NSGlassEffectView.class]) return false;
             NSGlassEffectView *glass = (NSGlassEffectView *)pane.material;
-            if (glass.style != NSGlassEffectViewStyleClear || glass.contentView != pane.body ||
+            if (glass.style != NSGlassEffectViewStyleClear ||
                 glass.cornerRadius != pane.body.layer.cornerRadius) return false;
         } else if (![pane.material isKindOfClass:NSVisualEffectView.class]) return false;
     }
     NSView *canvas = CWGlassSample(1);
     CWPane *preview = canvas.subviews.firstObject;
-    if (CGColorGetAlpha(preview.body.layer.backgroundColor) != 0) return false;
+    if (!checkOptics(preview, 1)) return false;
+    CWPreviewOpacity(50);
+    if (!checkOptics(preview, 50)) return false;
     CWPreviewOpacity(value);
-    return CGColorEqualToColor(fill, preview.body.layer.backgroundColor);
+    return checkOptics(preview, value);
 }

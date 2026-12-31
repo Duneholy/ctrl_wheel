@@ -167,6 +167,7 @@ void cw_pick_opacity(uint64_t opacity) {
         NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 280, 138)];
         [box addSubview:CWGlassSample(opacity)];
         NSSlider *slider = [NSSlider sliderWithValue:opacity minValue:1 maxValue:100 target:controller action:@selector(slide:)];
+        slider.continuous = YES;
         slider.frame = NSMakeRect(0, 0, 280, 26);
         controller.readout = [NSTextField labelWithString:[NSString stringWithFormat:@"%llu%%", opacity]];
         controller.readout.frame = NSMakeRect(0, 30, 280, 22);
@@ -256,13 +257,13 @@ static uint8_t smokeTest(CtrlWheel *controller) {
     [CWBoard setString:@"<b>test</b>" forType:NSPasteboardTypeHTML];
     NSRect screen = NSScreen.mainScreen.visibleFrame;
     double x = NSMidX(screen), y = NSMidY(screen);
-    cw_action(session, 17, 10);
+    cw_action(session, 17, 1);
     cw_event(session, CWTick, 0, x, y);
     if (!cw_event(session, CWPress, 1, x, y)) return 4;
     cw_event(session, CWTick, 306, x, y);
-    if (!CWCheckSurfaces(10)) return 5;
+    if (!CWCheckSurfaces(1)) return 5;
     cw_event(session, CWTick, 325, x, y + 92);
-    if (!CWCheckSurfaces(10)) return 14;
+    if (!CWCheckSurfaces(1)) return 14;
     cw_event(session, CWClick, 350, x, y + 92);
     cw_event(session, CWRelease, 355, x, y);
     if (CWTestPastes != 1 || ![[CWBoard stringForType:NSPasteboardTypeString] isEqual:@"Имя\tQty\nA\t2"]) return 6;

@@ -1,9 +1,22 @@
 namespace ctrlwheel
 
-test "clear to frosted glass retains the live backdrop at every slider position" {
-    assert glass_density(0) == 0.0 && glass_density(1) == 0.0
-    assert glass_density(100) < 1.0 && glass_density(100) == glass_density(120)
-    for i in 1..100 { assert glass_density(i + 1) > glass_density(i) }
+test "the glass slider controls the material even at one percent" {
+    let clear = glass_optics(1)
+    assert clear.material == 0.01 && clear.tint == 0.0
+    assert glass_optics(0).material == clear.material
+    assert glass_optics(101).material == 1.0 && glass_optics(100).contrast == 0.0
+    let previous = 0.0
+    for i in 1..=100 {
+        let o = glass_optics(i)
+        let transmitted = (1.0 - o.material) * (1.0 - o.tint)
+        assert std.f64.abs(1.0 - transmitted - i.to_f64() / 100.0) < 0.000001
+        assert o.material > previous && o.material <= 1.0
+        assert o.tint >= 0.0 && o.tint <= 0.65
+        previous = o.material
+    }
+}
+
+test "rim light follows the pointer" {
     let left = glass_light(-120.0, 0.0)
     let right = glass_light(120.0, 0.0)
     assert left.x < right.x && left.y == right.y

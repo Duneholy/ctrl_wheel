@@ -1,13 +1,18 @@
 namespace ctrlwheel
 
-// AppKit composites the live background. Blood supplies the light mask, tint,
-// pointer response and motion without reading pixels from the user's screen.
-@export("cw_glass_density")
-pub fn glass_density(percent: u64) -> f64 {
-    let t = (std.num.clamp(percent, 1, 100) - 1).to_f64() / 99.0
-    // Preserve the clear lens at the low end and leave the highlights visible
-    // even at the frosted end. This is the wash under the text, not view alpha.
-    0.78 * t * t
+// The live glass and neutral tint sit below the opaque lettering and rim.
+// Their combined attenuation of fine background detail follows the slider.
+@repr(C) @derive(Copy)
+pub struct GlassOptics { material: f64, tint: f64, contrast: f64 }
+
+@export("cw_glass_optics")
+pub fn glass_optics(percent: u64) -> GlassOptics {
+    let level = std.num.clamp(percent, 1, 100).to_f64()
+    let tint = 0.65 * ((level - 1.0) / 99.0)
+    // Sequential layers transmit (1 - material) * (1 - tint) of the original.
+    let material = (level / 100.0 - tint) / (1.0 - tint)
+    // Local contrast is confined to the label bounds, even at minimum opacity.
+    GlassOptics { material, tint, contrast: 0.34 * (1.0 - material) }
 }
 
 @repr(C) @derive(Copy)
