@@ -34,6 +34,14 @@ test "$(xclip -o -selection clipboard)" = $'name\tqty\napple\t2'
 sleep .6
 test "$(xclip -o -selection clipboard)" = $'name,qty\napple,2'
 test "$(count)" = 4
+xdotool keydown ctrl keydown v
+sleep .55
+xdotool mousemove 640 316 keyup v keyup ctrl
+sleep .1
+printf 'newer' | xclip -in -selection clipboard
+sleep .6
+test "$(xclip -o -selection clipboard)" = newer
+test "$(count)" = 6
 kill "$viewer" "$app"
 wait "$app"
 trap - EXIT

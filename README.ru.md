@@ -2,29 +2,29 @@
 
 <p align="center">
   <b>Нажмите для обычной вставки. Удерживайте, чтобы выбрать формат или текст из истории.</b><br>
-  Версия CtrlWheel для macOS написана на <a href="https://github.com/anomalyco/blood">Blood</a> и использует системные элементы AppKit.<br>
-  Всего <b>1,72 МБ</b> для загрузки и <b>2,62 МБ</b> после установки. Одна сборка для Apple Silicon и Intel.
+  CtrlWheel для macOS, Windows и Linux написан на <a href="https://github.com/anomalyco/blood">Blood</a>.<br>
+  Универсальный DMG для Mac занимает <b>1,76 МБ</b>, EXE для Windows — <b>1,32 МБ</b>, архив для Linux — <b>0,59 МБ</b>.
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="Лицензия MIT" src="https://img.shields.io/badge/license-MIT-555555?style=flat-square"></a>
   <a href="#скачать"><img alt="macOS, Windows и Linux" src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555555?style=flat-square"></a>
-  <a href="https://blood-lang.org/"><img alt="Версия для macOS написана на Blood" src="https://img.shields.io/badge/macOS-Blood-c80035?style=flat-square"></a>
+  <a href="https://blood-lang.org/"><img alt="Написано на Blood" src="https://img.shields.io/badge/written_in-Blood-c80035?style=flat-square"></a>
 </p>
 
 <p align="center"><a href="README.md" lang="en">English</a> · <b>Русский</b></p>
 
 ## Скачать
 
-| Платформа | CtrlWheel 1.4.0 | Размер загрузки |
+| Платформа | CtrlWheel 1.5.0 | Размер загрузки |
 | --- | --- | ---: |
-| macOS 15 и новее · Apple Silicon и Intel | [Универсальный DMG](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.4.0/CtrlWheel-1.4.0.dmg) | 1,72 МБ |
-| Windows 10 и 11 · x64 | [CtrlWheel.exe](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.4.0/CtrlWheel.exe) | 75,86 МБ |
-| Linux · X11 | [Архив для Linux](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.4.0/CtrlWheel-1.4.0-linux.tar.gz) | 13,38 КБ |
+| macOS 15 и новее · Apple Silicon и Intel | [Универсальный DMG](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.5.0/CtrlWheel-1.5.0.dmg) | 1,76 МБ |
+| Windows 10 и 11 · x64 | [CtrlWheel.exe](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.5.0/CtrlWheel.exe) | 1,32 МБ |
+| Linux · x64 · X11 | [Архив для Linux](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.5.0/CtrlWheel-1.5.0-linux.tar.gz) | 0,59 МБ |
 
-[Что нового в релизе](https://github.com/Duneholy/ctrl_wheel/releases/tag/v1.4.0) · [Контрольные суммы SHA-256](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.4.0/SHA256SUMS.txt)
+[Что нового в релизе](https://github.com/Duneholy/ctrl_wheel/releases/tag/v1.5.0) · [Контрольные суммы SHA-256](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.5.0/SHA256SUMS.txt)
 
-В сборку для Windows уже входит .NET. В архиве для Linux лежат приложение и скрипт запуска. Пакеты Python скрипт установит отдельно.
+Все три версии компилируются в машинный код. Для Windows больше не нужен .NET, а версия для Linux работает с системными библиотеками GTK 3 и X11 без Python.
 
 ## Как пользоваться
 
@@ -38,12 +38,12 @@
 | --- | --- |
 | Plain text | Текст без оформления и активных ссылок. |
 | As a list | По одному пункту на каждую непустую строку. CtrlWheel сначала уберёт старые маркеры списка. |
-| As a table | Таблица из данных, разделённых табуляцией, запятыми или несколькими пробелами. На Mac и Windows можно вставлять и таблицы Markdown. |
+| As a table | Таблица из текста с табуляцией, CSV, Markdown или столбцов, разделённых несколькими пробелами. |
 | Recent | Один из десяти последних неповторяющихся фрагментов текста. Самые свежие находятся сверху. Наведите курсор на строку и отпустите V. |
 
-На Mac можно нажать на сектор мышью, пока клавиши зажаты. Кнопка **Paste** в центре вставит содержимое с исходным форматированием. На Windows и Linux отпускание V в центре отменяет вставку.
+На Mac и в Windows можно нажать на сектор мышью, пока клавиши зажаты. На Mac кнопка **Paste** в центре вставит содержимое с исходным форматированием. В Windows и Linux отпускание V в центре отменяет вставку.
 
-Нажмите на значок в строке меню или в трее, чтобы выбрать сектора, цвет и прозрачность. На Mac и Windows в пункте **Hold for** можно изменить время удержания клавиш.
+Нажмите на значок в строке меню или в трее, чтобы выбрать сектора и цвет выделения. Время удержания меняется в **Hold for**. На Mac ползунок **Wheel opacity** регулирует непрозрачность фона и у кнопок, и у подсказки. Если для подсказки хватает места под колесом, она появляется снизу.
 
 ## Установка
 
@@ -59,22 +59,24 @@
 
 Сохраните `CtrlWheel.exe` в удобной папке и дважды нажмите на файл. Значок появится в системном трее. При первом запуске приложение добавит себя в автозагрузку. Отключить её можно в меню **Start with Windows**.
 
+Если Windows сообщает, что не найден `VCRUNTIME140.dll`, установите [Microsoft Visual C++ Redistributable (x64)](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170).
+
 ### Linux
 
-Для работы нужен сеанс X11. В XWayland сочетание клавиш сработает только в приложениях, где его получает X11. Для Debian и Ubuntu выполните команды в папке загрузки.
+Для работы нужен сеанс X11. В XWayland сочетание клавиш работает только в приложениях X11. Для меню в трее нужна панель с поддержкой XEmbed. В Ubuntu 24.04 выполните команды в папке загрузки.
 
 ```sh
-sudo apt install python3 python3-tk python3-venv xclip
-tar -xzf CtrlWheel-1.4.0-linux.tar.gz
-cd CtrlWheel-1.4.0-linux
-bash linux/run.sh
+sudo apt install libgtk-3-0t64 libxtst6
+tar -xzf CtrlWheel-1.5.0-linux.tar.gz
+cd CtrlWheel-1.5.0-linux
+./CtrlWheel
 ```
 
-Скрипт создаст виртуальное окружение в `$XDG_CACHE_HOME/CtrlWheel/venv` или `~/.cache/CtrlWheel/venv`.
+Оставьте `ctrlwheel.png` рядом с исполняемым файлом. Если готовая сборка несовместима с вашим дистрибутивом, воспользуйтесь инструкцией по сборке ниже.
 
 ## Скриншоты
 
-На скриншотах показана предыдущая версия для Mac. В версии 1.4 палитра и ползунок прозрачности используют системные элементы macOS.
+На скриншотах показана предыдущая версия для Mac. В текущей версии палитра и ползунок прозрачности используют системные элементы macOS.
 
 <p align="center">
   <img src="docs/screenshots/macos-wheel.png" alt="Выбран режим списка, под колесом виден результат вставки" width="329" />
@@ -101,7 +103,11 @@ CtrlWheel обрабатывает содержимое буфера обмен�
 
 ## Сборка из исходников
 
-**macOS.** На Blood написаны обработка сочетаний клавиш, преобразование текста, история, логика меню и расположение секторов. [Код на Objective-C](mac/) связывает их с AppKit, Core Graphics и буфером обмена. Для сборки нужен Mac с Apple Silicon, [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) и Xcode Command Line Tools с macOS SDK 26 или новее.
+Для всех трёх платформ нужен [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26). У приложений [общая точка входа](main.blood). На Blood написаны обработка сочетаний клавиш, преобразование текста, история, настройки, логика меню и выбор места для подсказки. Системные адаптеры связывают их с [AppKit](mac/), [Win32](windows/) и [GTK 3 с X11](linux/).
+
+### Сборка для macOS
+
+Понадобятся Mac с Apple Silicon и Xcode Command Line Tools с macOS SDK 26 или новее.
 
 ```sh
 blood pkg fetch
@@ -115,8 +121,28 @@ mac/dmg.sh
 
 Проверка приложения выполняется в графическом сеансе с отдельным тестовым буфером обмена. Для сборки только под текущий процессор используйте `mac/build.sh --dev`. В `CODESIGN_IDENTITY` можно указать существующий сертификат для постоянной локальной подписи.
 
-**Windows.** Версия написана на [C# с WPF](src/CtrlWheel/). В Windows с установленным .NET 10 SDK выполните `dotnet publish src/CtrlWheel/CtrlWheel.csproj -c Release -o dist/windows`.
+### Сборка для Windows
 
-**Linux.** Версия написана на [Python с Tk](linux/). Установите перечисленные выше зависимости и выполните `bash linux/run.sh` в корневой папке репозитория.
+Откройте консоль разработчика Visual Studio для x64. Понадобятся Windows SDK и LLVM в PATH.
+
+```powershell
+blood pkg fetch
+blood --frozen test --engine native
+blood --frozen check
+blood --frozen lint
+blood --frozen build --release -o CtrlWheel.exe
+Start-Process .\CtrlWheel.exe -ArgumentList '--smoke-test' -Wait -PassThru
+```
+
+### Сборка для Linux
+
+Скрипт собирает адаптер GTK, запускает тесты Blood и создаёт архив приложения в `dist/`.
+
+```sh
+sudo apt install build-essential clang pkg-config libgtk-3-dev libxtst-dev
+blood pkg fetch
+linux/build.sh
+dist/CtrlWheel-1.5.0-linux/CtrlWheel --smoke-test
+```
 
 [MIT](LICENSE) © 2026 Yury Mikhno
