@@ -1,8 +1,9 @@
 namespace ctrlwheel
 
-// AppKit calls back on its main thread. The handle owns the entire session, including
+// The native event loop calls back on the main thread. The handle owns the entire session, including
 // clipboard history. Never send text through a settings file, menu action or log.
 priv struct App {
+    dir: str
     prefs: Settings
     rules: Rules
     history: Vec<str> = []
@@ -10,12 +11,15 @@ priv struct App {
     wheel: Wheel = Wheel { items: [], center: Point { x: 0.0, y: 0.0 }, above: false, gap: 0.0 }
 }
 
-priv extern service Mac {
+priv extern service Desktop {
     fn run(handle: u64, smoke: bool) -> u8 = "cw_run"
-    fn save(json: [u8]) = "cw_save"
     fn clipboard_changed() -> bool = "cw_clipboard_changed"
     fn read_clipboard(mut buffer: [u8]) -> u64 = "cw_read_clipboard"
     fn paste(original: bool, text: [u8]) = "cw_paste"
+    fn paste_formats(text: [u8], html: [u8], rtf: [u8]) = "cw_paste_formats"
+    fn startup(first: bool) = "cw_startup"
+    fn box(x: f64, y: f64, w: f64, h: f64, radius: f64, rgb: u32, alpha: u64) = "cw_box"
+    fn text(x: f64, y: f64, width: f64, size: u32, rgb: u32, center: bool, value: [u8]) = "cw_text"
     fn screen() -> Rect = "cw_screen"
     fn tracking(active: bool) = "cw_tracking"
     fn begin(x: f64, y: f64, accent: [u8], opacity: u64) = "cw_begin"
@@ -35,32 +39,35 @@ priv extern service Mac {
 }
 
 pub fn main() -> u8 fails { regex.Refused } {
-    provide { std.sys.Host, Mac } {
+    provide { std.sys.Host, Desktop } {
         let smoke = std.os.args().contains("--smoke-test")
-        let home = std.sys.Env.var("HOME") ?? ""
-        let path = "$home/Library/Application Support/CtrlWheel/settings.json"
-        let prefs = if smoke { Settings {} } else { settings_from(std.sys.Fs.read(path) ?? []) }
-        let app = App { prefs, rules: rules()? }
+        let dir = if smoke { "" } else { settings_dir() }
+        let prefs = load_settings(dir)
+        let app = App { dir, prefs, rules: rules()? }
         let .Ok(handle) = std.hot.try_box_new(move app) else { return 1 }
-        let status = Mac.run(handle, smoke)
+        let status = Desktop.run(handle, smoke)
         let _ = std.hot.try_box_drop<App>(handle)
         status
     }
 }
 
-priv fn clipboard() -> str needs { Mac } {
+priv fn clipboard() -> str needs { Desktop } {
     let buf: Vec<u8> = []
-    let size = Mac.read_clipboard(mut buf)
+    let size = Desktop.read_clipboard(mut buf)
     if size == 0 { return "" }
     buf = Vec.filled(size, 0)
-    if Mac.read_clipboard(mut buf) != size { return "" }
+    if Desktop.read_clipboard(mut buf) != size { return "" }
     std.text.from_utf8(buf) ?? ""
 }
 
-priv fn draw_preview(w: Wheel) needs { Mac } {
+priv fn draw_preview(w: Wheel, prefs: Settings) needs { Desktop } {
+    if std.os.target() != .MacOs {
+        draw_overlay(w, prefs)
+        return
+    }
     let .Some(i) = w.aim.index else {
-        Mac.highlight(-1, "Paste")
-        Mac.card(panel_top(w, 28.0), 28.0, "Click a section or release V to paste · Esc cancels", "")
+        Desktop.highlight(-1, "Paste")
+        Desktop.card(panel_top(w, 28.0), 28.0, "Click a section or release V to paste · Esc cancels", "")
         return
     }
     let item = w.items[i]
@@ -68,22 +75,22 @@ priv fn draw_preview(w: Wheel) needs { Mac } {
     let row = w.aim.row + 1
     let count = item.preview.len()
     let pill = if recent { "$row / $count" } else { label(item.kind) }
-    Mac.highlight(i.to_i64(), pill)
+    Desktop.highlight(i.to_i64(), pill)
     let height = card_height(item)
     let title = if recent { "" } else { label(item.kind) }
-    Mac.card(panel_top(w, height), height, title, item.meta)
+    Desktop.card(panel_top(w, height), height, title, item.meta)
     for n in 0..count {
         let line = item.preview[n]
         if recent {
             let number = n + 1
-            Mac.line(39.0 + 22.0 * n.to_f64(), "$number   $line", n == w.aim.row)
+            Desktop.line(39.0 + 22.0 * n.to_f64(), "$number   $line", n == w.aim.row)
         } else {
-            Mac.line(44.0 + 18.0 * n.to_f64(), line, false)
+            Desktop.line(44.0 + 18.0 * n.to_f64(), line, false)
         }
     }
 }
 
-priv fn show_wheel(mut app: App, point: Point) needs { Mac } {
+priv fn show_wheel(mut app: App, point: Point) needs { Desktop } {
     let text = clipboard()
     if app.prefs.recent { remember(mut app.history, text) }
     let items = sections(text, app.prefs, app.history, app.rules)
@@ -92,35 +99,39 @@ priv fn show_wheel(mut app: App, point: Point) needs { Mac } {
         return
     }
     app.phase = .Visible
-    app.wheel = layout(move items, point, Mac.screen())
+    app.wheel = layout(move items, point, Desktop.screen())
     let w = app.wheel
-    Mac.begin(w.center.x, w.center.y, app.prefs.accent, app.prefs.opacity)
-    for i in 0..w.items.len() {
-        let p = orbit(i, w.items.len())
-        let kind = w.items[i].kind
-        Mac.button(p.x, p.y, label(kind), symbol(kind))
+    if std.os.target() == .MacOs {
+        Desktop.begin(w.center.x, w.center.y, app.prefs.accent, app.prefs.opacity)
+        for i in 0..w.items.len() {
+            let p = orbit(i, w.items.len())
+            let kind = w.items[i].kind
+            Desktop.button(p.x, p.y, label(kind), symbol(kind))
+        }
     }
-    draw_preview(w)
-    Mac.show()
+    draw_preview(w, app.prefs)
+    if std.os.target() == .MacOs { Desktop.show() }
 }
 
-priv fn pick(app: App) needs { Mac } {
+priv fn pick(app: App) needs { Desktop } {
     let aim = app.wheel.aim
     let .Some(i) = aim.index else {
-        Mac.paste(true, "")
+        if std.os.macos() { Desktop.paste(true, "") }
         return
     }
     let item = app.wheel.items[i]
-    if item.kind == .Recent {
-        Mac.paste(false, app.history[aim.row])
+    let text = if item.kind == .Recent { app.history[aim.row] } else { item.text }
+    if std.os.target() == .Windows {
+        let formats = windows_formats(item.kind, text)
+        Desktop.paste_formats(normalized(text).replace("\n", "\r\n"), formats.html, formats.rtf)
     } else {
-        Mac.paste(false, item.text)
+        Desktop.paste(false, text)
     }
 }
 
-priv fn dispatch(mut app: App, event: Event, now: u64, point: Point) -> bool needs { Mac } {
+priv fn dispatch(mut app: App, event: Event, now: u64, point: Point) -> bool needs { Desktop } {
     if event == .Tick && app.phase == .Idle {
-        if app.prefs.on && app.prefs.recent && Mac.clipboard_changed() {
+        if app.prefs.on && app.prefs.recent && Desktop.clipboard_changed() {
             remember(mut app.history, clipboard())
         }
         return false
@@ -128,20 +139,20 @@ priv fn dispatch(mut app: App, event: Event, now: u64, point: Point) -> bool nee
     let target = if app.phase == .Visible { hit(app.wheel, point) } else { Option<Aim>.None }
     let previous = app.phase
     let effect = step(mut app.phase, event, now, app.prefs.holdMs, app.prefs.on, target.is_some())
-    if (previous == .Idle) != (app.phase == .Idle) { Mac.tracking(app.phase != .Idle) }
+    if (previous == .Idle) != (app.phase == .Idle) { Desktop.tracking(app.phase != .Idle) }
     if effect == .Track || effect == .Pick {
         if target is .Some(aim) {
             if aim != app.wheel.aim {
                 app.wheel.aim = aim
-                if effect == .Track { draw_preview(app.wheel) }
+                if effect == .Track { draw_preview(app.wheel, app.prefs) }
             }
         }
     }
     match effect {
         .Show => show_wheel(mut app, point)
-        .Paste => Mac.paste(true, "")
+        .Paste => Desktop.paste(true, "")
         .Pick | .Cancel => {
-            Mac.hide()
+            Desktop.hide()
             if effect == .Pick { pick(app) }
             app.wheel.items.clear()
             app.wheel.aim = Aim {}
@@ -154,7 +165,7 @@ priv fn dispatch(mut app: App, event: Event, now: u64, point: Point) -> bool nee
 @export("cw_event")
 pub fn input(handle: u64, event: Event, now: u64, x: f64, y: f64) -> bool {
     let .Some(app) = std.hot.try_box_take<App>(handle) else { return false }
-    provide { Mac } {
+    provide { Desktop } {
         let handled = dispatch(mut app, event, now, Point { x, y })
         let _ = std.hot.try_box_put(handle, move app)
         handled

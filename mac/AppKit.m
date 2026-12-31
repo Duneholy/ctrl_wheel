@@ -124,16 +124,6 @@ void cw_open_settings(const uint8_t *bytes, size_t length) {
     [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:CWString(bytes, length)]];
 }
 
-void cw_save(const uint8_t *bytes, size_t length) {
-    if (CWTesting) return;
-    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/CtrlWheel"];
-    NSError *error = nil;
-    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&error];
-    NSString *file = [dir stringByAppendingPathComponent:@"settings.json"];
-    if (error || ![[NSData dataWithBytes:bytes length:length] writeToFile:file options:NSDataWritingAtomic error:&error])
-        NSLog(@"Failed to save CtrlWheel preferences: %@", error.localizedDescription);
-}
-
 void cw_item(uint64_t parent, uint64_t tag, const uint8_t *bytes, size_t length, bool checked) {
     NSMenu *root = tray.menu;
     NSMenu *menu = parent ? [root itemWithTag:parent].submenu : root;

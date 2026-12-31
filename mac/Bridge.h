@@ -2,14 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 
-typedef enum : int32_t {
-    CWPress, CWRepeat, CWRelease, CWEscape, CWClick, CWOtherClick, CWTick, CWReset
-} CWEvent;
-
-extern bool cw_event(uint64_t handle, CWEvent event, uint64_t now, double x, double y);
-typedef struct { bool hooked, startup; } CWMenuStatus;
-extern void cw_menu(uint64_t handle, const CWMenuStatus *status);
-extern void cw_action(uint64_t handle, uint64_t tag, uint64_t value);
+#include "../native/Bridge.h"
 extern bool cw_hint_dismissed(uint64_t handle);
 
 static inline NSString *CWString(const uint8_t *bytes, size_t length) {

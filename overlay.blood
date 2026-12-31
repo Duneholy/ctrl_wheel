@@ -1,0 +1,72 @@
+namespace ctrlwheel
+
+// On Windows and X11 both drawing backends use pixels relative to the wheel,
+// with positive Y down. The hit test and the painted rows share the same offsets.
+priv const INK: u32 = 0xF9FAFF
+priv const PANEL: u32 = 0x191D29
+priv const MUTED: u32 = 0xC6CBDB
+
+priv fn rgb(hex: str) -> u32 {
+    let v: [u8; 3] = [0, 0, 0]
+    let _ = std.enc.hex_decode(hex, mut v) ?? 0
+    v[0].to_u32() * 65536 + v[1].to_u32() * 256 + v[2].to_u32()
+}
+
+priv fn glyph(kind: Kind) -> str {
+    match kind {
+        .Table => "▦"
+        .Plain => "Aa"
+        .List => "☰"
+        .Recent => "◷"
+    }
+}
+
+priv fn draw_overlay(w: Wheel, prefs: Settings) needs { Desktop } {
+    let accent = rgb(prefs.accent)
+    Desktop.begin(w.center.x, w.center.y, prefs.accent, prefs.opacity)
+    for i in 0..w.items.len() {
+        let p = orbit(i, w.items.len())
+        let kind = w.items[i].kind
+        let active = w.aim.index == .Some(i)
+        let bg = if active { accent } else { PANEL }
+        let alpha = if active { 100 } else { 64 + prefs.opacity * 36 / 100 }
+        Desktop.box(p.x - 46.0, -p.y - 46.0, 92.0, 92.0, 46.0, bg, alpha)
+        let fg: u32 = if active && bright(accent) { 0x11131C } else { INK }
+        Desktop.text(p.x - 42.0, -p.y - 10.0, 84.0, 21, fg, true, glyph(kind))
+        Desktop.text(p.x - 42.0, -p.y + 15.0, 84.0, 12, fg, true, label(kind))
+    }
+    Desktop.box(-42.0, -14.0, 84.0, 28.0, 14.0, PANEL, 95)
+    let .Some(i) = w.aim.index else {
+        Desktop.text(-40.0, 0.0, 80.0, 12, INK, true, "Cancel")
+        let top = -panel_top(w, 28.0)
+        Desktop.box(-170.0, top, 340.0, 28.0, 14.0, PANEL, 96)
+        Desktop.text(-164.0, top + 14.0, 328.0, 12, INK, true, "Point at a section and release V · Esc cancels")
+        Desktop.show()
+        return
+    }
+    let item = w.items[i]
+    let recent = item.kind == .Recent
+    let row = w.aim.row + 1
+    let count = item.preview.len()
+    let pill = if recent { "$row / $count" } else { label(item.kind) }
+    Desktop.text(-40.0, 0.0, 80.0, 12, INK, true, pill)
+    let height = card_height(item)
+    let top = -panel_top(w, height)
+    Desktop.box(-170.0, top, 340.0, height, 14.0, PANEL, 98)
+    let info = if recent { item.meta } else { "${label(item.kind)}   ·   ${item.meta}" }
+    Desktop.text(-154.0, top + 17.0, 308.0, 12, MUTED, false, info)
+    for n in 0..count {
+        let y = top + if recent { 39.0 + 22.0 * n.to_f64() } else { 44.0 + 18.0 * n.to_f64() }
+        let selected = recent && n == w.aim.row
+        if selected { Desktop.box(-162.0, y - 11.0, 324.0, 22.0, 6.0, accent, 100) }
+        let number = n + 1
+        let line = item.preview[n]
+        let fg: u32 = if selected && bright(accent) { 0x11131C } else { INK }
+        Desktop.text(-154.0, y, 308.0, 13, fg, false, if recent { "$number   $line" } else { line })
+    }
+    Desktop.show()
+}
+
+priv fn bright(c: u32) -> bool {
+    299 * (c / 65536) + 587 * ((c / 256) % 256) + 114 * (c % 256) >= 150000
+}

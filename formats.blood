@@ -1,0 +1,99 @@
+namespace ctrlwheel
+
+// CF_HTML uses byte offsets from the beginning of the UTF-8 header.
+priv fn offset_field(n: u64) -> str {
+    let s = ""
+    std.text.push_u64_pad_start(mut s, n, 10, std.text.Char('0'))
+    s
+}
+
+priv fn html_header(start: u64, end: u64, first: u64, last: u64) -> str {
+    "Version:0.9\r\nStartHTML:${offset_field(start)}\r\nEndHTML:${offset_field(end)}\r\nStartFragment:${offset_field(first)}\r\nEndFragment:${offset_field(last)}\r\n"
+}
+
+priv fn cf_html(fragment: str) -> str {
+    let pre = "<html><head><meta charset=\"utf-8\"></head><body><!--StartFragment-->"
+    let post = "<!--EndFragment--></body></html>"
+    let start = html_header(0, 0, 0, 0).len()
+    let first = start + pre.len()
+    let last = first + fragment.len()
+    let header = html_header(start, last + post.len(), first, last)
+    "$header$pre$fragment$post"
+}
+
+priv fn escape_html(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+// RTF encodes each UTF-16 code unit as a signed decimal number.
+priv fn rtf_unit(unit: u32) -> str {
+    let signed = if unit > 32767 { unit.to_i64() - 65536 } else { unit.to_i64() }
+    "\\u$signed?"
+}
+
+priv fn rtf_cell(cell: str) -> str {
+    let s = ""
+    for c in cell.chars() {
+        if c < 128 {
+            if c == '\\' || c == '{' || c == '}' { s.push("\\") }
+            std.text.push_scalar(mut s, c)
+        } else if c < 65536 {
+            s.push(rtf_unit(c))
+        } else {
+            let code = c - 65536
+            s.push(rtf_unit(55296 + code / 1024))
+            s.push(rtf_unit(56320 + code % 1024))
+        }
+    }
+    s
+}
+
+priv struct Formats { html: str = "", rtf: str = "" }
+
+priv fn windows_formats(kind: Kind, text: str) -> Formats {
+    if kind == .List {
+        let html = "<ul>"
+        for line in text.lines() {
+            let entry = line.strip_prefix("• ") ?? line.clone()
+            html.push("<li>${escape_html(entry)}</li>")
+        }
+        html.push("</ul>")
+        return Formats { html: cf_html(html) }
+    }
+    if kind != .Table || text.is_empty() { return Formats {} }
+    let html = "<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\">"
+    let rtf = "{\\rtf1\\ansi\\uc1 "
+    let rows = text.lines()
+    let columns = rows[0].split("\t").len()
+    let widths: Vec<u64> = Vec.filled(columns, 900)
+    for row in rows {
+        let fields = row.split("\t")
+        if fields.len() != columns { return Formats {} }
+        for i in 0..columns {
+            widths[i] = std.num.clamp(fields[i].char_count() * 110 + 300, widths[i], 4500)
+        }
+    }
+    let bounds = "\\trowd\\trgaph80"
+    let x: u64 = 0
+    for width in widths {
+        x += width
+        bounds.push("\\cellx$x")
+    }
+    for i in 0..rows.len() {
+        let tag = if i == 0 { "th" } else { "td" }
+        html.push("<tr>")
+        rtf.push(bounds)
+        for cell in rows[i].split("\t") {
+            html.push("<$tag>${escape_html(cell)}</$tag>")
+            rtf.push("\\pard\\intbl ")
+            if i == 0 { rtf.push("\\b ") }
+            rtf.push(rtf_cell(cell))
+            rtf.push("\\b0\\cell ")
+        }
+        html.push("</tr>")
+        rtf.push("\\row ")
+    }
+    html.push("</table>")
+    rtf.push("\\pard\\par}")
+    Formats { html: cf_html(html), rtf }
+}

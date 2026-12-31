@@ -37,3 +37,23 @@ test "tables accept TSV, quoted CSV, Markdown, and aligned columns" {
     assert as_table(["x,y", "a,b,c"], r.columns).is_none()
     assert as_table(["no", "table"], r.columns).is_none()
 }
+
+test "Windows settings migrate without changing disabled options or startup" {
+    let old = settings_from(r#"{"On":false,"HoldMs":500,"Plain":false,"Recent":false,"Table":false,"List":true,"Opacity":75,"Accent":"ff00cc","Welcomed":true}"#)
+    assert !old.on && !old.table && !old.plain && !old.recent && old.list
+    assert old.holdMs == 500 && old.opacity == 75 && old.welcomed
+    assert rgb(old.accent) == 0xFF00CC && bright(0xFFFFFF) && !bright(0x111111)
+    let new = settings_from(std.json.encode(old))
+    assert new.welcomed && !new.on && new.holdMs == 500 && new.accent == "FF00CC"
+}
+
+test "Windows offers safe Unicode HTML and RTF only for structured pastes" {
+    let table = windows_formats(.Table, "Имя\tQty\n{🐈}\t<&>")
+    assert table.html.contains("<th>Имя</th>") && table.html.contains("<td>&lt;&amp;&gt;</td>")
+    assert table.rtf.contains("\\{\\u-10179?\\u-9208?\\}")
+    let list = windows_formats(.List, "• <А>\n• B")
+    assert list.html.contains("<ul><li>&lt;А&gt;</li><li>B</li></ul>")
+    assert list.rtf.is_empty() && windows_formats(.Plain, "<li>").html.is_empty()
+    let wrapped = cf_html("Ю")
+    assert wrapped.contains("EndHTML:${offset_field(wrapped.len())}\r\n")
+}
