@@ -18,8 +18,8 @@ Package {
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
         linux: Link {
-            c_sources: ["linux/GTK.c"]
-            libs: ["gtk-3", "gdk-3", "gdk_pixbuf-2.0", "glib-2.0", "gobject-2.0", "pango-1.0", "pangocairo-1.0", "cairo", "X11", "Xtst"]
+            lib_dirs: ["dist/native"]
+            libs: ["ctrlwheel_gtk", "gtk-3", "gdk-3", "gdk_pixbuf-2.0", "glib-2.0", "gobject-2.0", "pango-1.0", "pangocairo-1.0", "cairo", "X11", "Xtst"]
         }
         macos: Link {
             c_sources: ["mac/AppKit.m", "mac/Pasteboard.m", "mac/Wheel.m"]

@@ -4,9 +4,10 @@ cd "$(dirname "$0")/.."
 version=$(awk -F'"' '/^    version:/ {print $2}' package.blood)
 dir="CtrlWheel-$version-linux"
 mkdir -p "dist/$dir"
-pkg-config --exists gtk+-3.0 xtst x11
-includes=$(pkg-config --cflags-only-I gtk+-3.0 xtst x11 | sed -E 's/-I//g; s/ +$//; s/ +/:/g')
-export CPATH="$includes${CPATH:+:$CPATH}"
+# Blood invokes cc in an isolated environment. Use pkg-config for GTK's system headers.
+mkdir -p dist/native
+cc -std=gnu11 -O2 -Wall -Werror -fPIC $(pkg-config --cflags gtk+-3.0 xtst x11) -c linux/GTK.c -o dist/native/GTK.o
+ar rcs dist/native/libctrlwheel_gtk.a dist/native/GTK.o
 blood --frozen test --engine native
 blood --frozen check
 blood --frozen lint
