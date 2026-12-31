@@ -15,7 +15,7 @@
 <p align="center"><a href="README.md" lang="en">English</a> · <b>Русский</b></p>
 
 <p align="center">
-  <img src="docs/screenshots/ctrlwheel.gif" alt="CtrlWheel превращает четыре строки текста в маркированный список при удержании ⌘V" width="448" />
+  <img src="docs/screenshots/ctrlwheel.gif" alt="CtrlWheel в MDHero на macOS. Удерживая ⌘V, пользователь вставляет CSV как таблицу, превращает три строки в маркированный список и выбирает заметку из истории буфера обмена." width="100%" />
 </p>
 
 ## Скачать

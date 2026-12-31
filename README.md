@@ -15,7 +15,7 @@
 <p align="center"><b>English</b> · <a href="README.ru.md" lang="ru">Русский</a></p>
 
 <p align="center">
-  <img src="docs/screenshots/ctrlwheel.gif" alt="Hold Command+V and choose As a list to paste four lines as bullets" width="448" />
+  <img src="docs/screenshots/ctrlwheel.gif" alt="CtrlWheel in MDHero on macOS. Hold ⌘V to paste CSV as a table, turn three lines into a bulleted list, then paste a note from clipboard history." width="100%" />
 </p>
 
 ## Download
