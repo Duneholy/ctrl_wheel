@@ -4,7 +4,7 @@
 NSPanel *CWOverlay;
 static NSPoint origin;
 static NSColor *accent;
-static CGFloat frost;
+static NSColor *fill;
 static NSMutableArray<NSView *> *buttons;
 static NSTextField *pill;
 static NSView *card;
@@ -25,43 +25,28 @@ static NSTextField *label(NSView *view, NSRect frame, NSString *text, CGFloat si
     field.textColor = NSColor.labelColor;
     field.lineBreakMode = NSLineBreakByTruncatingTail;
     field.maximumNumberOfLines = 1;
+    if (fill.alphaComponent < 0.6) {
+        NSShadow *halo = [NSShadow new];
+        halo.shadowOffset = NSZeroSize;
+        halo.shadowBlurRadius = 2;
+        halo.shadowColor = [fill colorWithAlphaComponent:0.95];
+        field.shadow = halo;
+    }
     [view addSubview:field];
     return field;
 }
 
-static NSView *surface(NSRect frame, CGFloat radius, BOOL preview) {
+// Keep a single translucent fill beneath the content. AppKit materials adapt
+// independently to the desktop and can make a low-opacity fill look opaque.
+static NSView *surface(NSRect frame, CGFloat radius) {
     NSView *view = [[NSView alloc] initWithFrame:frame];
     view.wantsLayer = YES;
     view.layer.cornerRadius = radius;
     view.layer.masksToBounds = YES;
+    view.layer.backgroundColor = fill.CGColor;
     view.layer.borderWidth = 1;
     view.layer.borderColor = [NSColor.separatorColor colorWithAlphaComponent:0.48].CGColor;
     [CWOverlay.contentView addSubview:view];
-
-    NSVisualEffectView *blur = [[NSVisualEffectView alloc] initWithFrame:view.bounds];
-    blur.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-    blur.material = NSVisualEffectMaterialPopover;
-    blur.state = NSVisualEffectStateActive;
-    blur.maskImage = [NSImage imageWithSize:frame.size flipped:NO drawingHandler:^BOOL(NSRect rect) {
-        [NSColor.blackColor setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius] fill];
-        return YES;
-    }];
-    [view addSubview:blur];
-    if (@available(macOS 26.0, *)) {
-        if (!preview) {
-            NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:view.bounds];
-            glass.cornerRadius = radius;
-            glass.style = NSGlassEffectViewStyleClear;
-            blur.alphaValue = 0.35 + 0.65 * frost;
-            [view addSubview:glass];
-        }
-    }
-    NSView *tint = [[NSView alloc] initWithFrame:view.bounds];
-    tint.wantsLayer = YES;
-    tint.layer.backgroundColor = [NSColor.windowBackgroundColor colorWithAlphaComponent:
-        preview ? 0.88 : frost * frost].CGColor;
-    [view addSubview:tint];
     return view;
 }
 
@@ -84,16 +69,19 @@ void cw_begin(double x, double y, const uint8_t *hex, size_t len, uint64_t opaci
     [CWOverlay setFrame:frame display:NO];
     origin = NSMakePoint(x - frame.origin.x, y - frame.origin.y);
     accent = CWColor(hex, len);
-    frost = (opacity - 1) / 99.0;
+    [CWOverlay.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        NSColor *base = [NSColor.windowBackgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        fill = [base colorWithAlphaComponent:opacity / 100.0];
+    }];
     buttons = [NSMutableArray array];
-    center = surface(NSMakeRect(origin.x - 43, origin.y - 14, 86, 28), 14, NO);
+    center = surface(NSMakeRect(origin.x - 43, origin.y - 14, 86, 28), 14);
     pill = label(center, NSMakeRect(2, 5, 82, 17), @"Paste", 12, NSFontWeightSemibold);
     pill.alignment = NSTextAlignmentCenter;
 }
 
 void cw_button(double x, double y, const uint8_t *title, size_t length, const uint8_t *icon, size_t iconLen) {
     NSString *name = CWString(title, length);
-    NSView *view = surface(NSMakeRect(origin.x + x - 46, origin.y + y - 46, 92, 92), 46, NO);
+    NSView *view = surface(NSMakeRect(origin.x + x - 46, origin.y + y - 46, 92, 92), 46);
     NSImage *symbol = [NSImage imageWithSystemSymbolName:CWString(icon, iconLen) accessibilityDescription:name];
     NSImageView *image = [NSImageView imageViewWithImage:[symbol imageWithSymbolConfiguration:
         [NSImageSymbolConfiguration configurationWithPointSize:18 weight:NSFontWeightMedium]]];
@@ -118,7 +106,7 @@ void cw_highlight(int64_t index, const uint8_t *text, size_t len) {
 
 void cw_card(double top, double height, const uint8_t *title, size_t len, const uint8_t *meta, size_t metaLen) {
     [card removeFromSuperview];
-    card = surface(NSMakeRect(origin.x - 170, origin.y + top - height, 340, height), MIN(16, height/2), YES);
+    card = surface(NSMakeRect(origin.x - 170, origin.y + top - height, 340, height), MIN(16, height/2));
     if (height == 28) {
         NSTextField *hint = label(card, NSMakeRect(4, 5, 332, 17), CWString(title, len), 12, NSFontWeightRegular);
         hint.alignment = NSTextAlignmentCenter;
@@ -126,7 +114,7 @@ void cw_card(double top, double height, const uint8_t *title, size_t len, const 
         label(card, NSMakeRect(16, height - 30, 90, 18), CWString(title, len), 13, NSFontWeightSemibold);
         NSTextField *detail = label(card, NSMakeRect(106, height - 30, 218, 18), CWString(meta, metaLen), 12, NSFontWeightRegular);
         detail.alignment = NSTextAlignmentRight;
-        detail.textColor = NSColor.secondaryLabelColor;
+        if (fill.alphaComponent >= 0.6) detail.textColor = NSColor.secondaryLabelColor;
     } else {
         label(card, NSMakeRect(16, height - 26, 308, 18), CWString(meta, metaLen), 13, NSFontWeightSemibold);
     }

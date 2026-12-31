@@ -16,7 +16,7 @@ test "screen edges, the center and history rows share rendering coordinates" {
     let screen = Rect { x: -1440.0, y: 50.0, width: 1440.0, height: 900.0 }
     let items = sections("", Settings {}, ["first", "second"], r)
     let w = layout(move items, Point { x: -3.0, y: 60.0 }, screen)
-    assert w.above && w.center.x <= -170.0
+    assert panel_top(w, 80.0) > 0.0 && w.center.x <= -170.0
     assert hit(w, w.center) == .Some(Aim {})
     let recent = Point { x: w.center.x, y: w.center.y + 92.0 }
     w.aim = hit(w, recent) ?? Aim {}
@@ -25,4 +25,21 @@ test "screen edges, the center and history rows share rendering coordinates" {
     let choice = hit(w, Point { x: w.center.x, y }) ?? Aim {}
     assert choice.index == .Some(0) && choice.row == 1
     assert hit(w, Point { x: 300.0, y: 300.0 }).is_none()
+}
+
+test "a long history never pushes a short text preview above the wheel" {
+    let r = rules()?
+    let screen = Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }
+    let history: Vec<str> = ["0","1","2","3","4","5","6","7","8","9"]
+    let cursor = Point { x: 700.0, y: 260.0 }
+    let items = sections("a,b\n1,2", Settings {}, history, r)
+    let w = layout(move items, cursor, screen)
+    assert w.center.y == cursor.y
+    assert panel_top(w, 28.0) < 0.0
+    assert panel_top(w, card_height(w.items[1])) < 0.0
+    assert panel_top(w, card_height(w.items[3])) > 0.0
+    assert panel_top(w, w.below - w.lowerGap - 4.0) < 0.0
+    w.aim = Aim { index: .Some(3) }
+    let y = w.center.y + panel_top(w, card_height(w.items[3])) - 56.0
+    assert hit(w, Point { x: 700.0, y }) == .Some(Aim { index: .Some(3), row: 1 })
 }

@@ -21,7 +21,7 @@ priv fn build_menu(p: Settings, hooked: bool, startup: bool) needs { Desktop } {
     Desktop.item(SECTIONS, 12, label(.List), p.list)
     Desktop.item(SECTIONS, 13, "Recent copies", p.recent)
     Desktop.item(0, 14, "Section color…", false)
-    Desktop.item(0, 15, "Section Transparency…", false)
+    Desktop.item(0, 15, "Wheel opacity…", false)
     Desktop.item(0, 0, "", false)
     if std.os.target() == .Windows {
         Desktop.item(0, 20, "Start with Windows", startup)

@@ -8,7 +8,7 @@ priv struct App {
     rules: Rules
     history: Vec<str> = []
     phase: Phase = .Idle
-    wheel: Wheel = Wheel { items: [], center: Point { x: 0.0, y: 0.0 }, above: false, gap: 0.0 }
+    wheel: Wheel = Wheel { items: [], center: Point { x: 0.0, y: 0.0 } }
 }
 
 priv extern service Desktop {

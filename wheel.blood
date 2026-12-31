@@ -99,8 +99,9 @@ priv struct Aim {
 priv struct Wheel {
     items: Vec<Section>
     center: Point
-    above: bool
-    gap: f64
+    lowerGap: f64 = 0.0
+    upperGap: f64 = 0.0
+    below: f64 = 0.0
     aim: Aim = Aim {}
 }
 
@@ -114,17 +115,25 @@ priv fn layout(move items: Vec<Section>, cursor: Point, screen: Rect) -> Wheel {
         bottom = std.f64.max(bottom, 50.0 - p.y)
         panel = std.f64.max(panel, card_height(items[i]))
     }
-    let below = cursor.y - screen.y
-    let above = below < bottom + 16.0 + panel && below < screen.height / 2.0
-    let gap = if above { top + 12.0 } else { bottom + 12.0 }
-    if above { top += panel + 16.0 } else { bottom += panel + 16.0 }
+    // Keep the wheel stationary across previews. Reserve space for the largest
+    // card on at least one side, then place each actual card below whenever it fits.
     let x = std.f64.clamp(cursor.x, screen.x + 178.0, screen.x + std.f64.max(178.0, screen.width - 178.0))
-    let y = std.f64.clamp(cursor.y, screen.y + bottom, screen.y + std.f64.max(bottom, screen.height - top))
-    Wheel { items, center: Point { x, y }, above, gap }
+    let floor = screen.y + bottom
+    let ceiling = std.f64.max(floor, screen.y + screen.height - top)
+    let y = std.f64.clamp(cursor.y, floor, ceiling)
+    let space = panel + 16.0
+    if y - floor < space && ceiling - y < space {
+        if y - floor >= ceiling - y {
+            y = std.f64.min(ceiling, floor + space)
+        } else {
+            y = std.f64.max(floor, ceiling - space)
+        }
+    }
+    Wheel { items, center: Point { x, y }, lowerGap: bottom + 12.0, upperGap: top + 12.0, below: y - screen.y }
 }
 
 priv fn panel_top(w: Wheel, height: f64) -> f64 {
-    if w.above { w.gap + height } else { -w.gap }
+    if w.below >= w.lowerGap + height + 4.0 { -w.lowerGap } else { w.upperGap + height }
 }
 
 priv fn hit(w: Wheel, point: Point) -> Option<Aim> {
