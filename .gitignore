@@ -1,12 +1,2 @@
 .DS_Store
-bin/
-obj/
-publish/
-__pycache__/
-*.pyc
-*.user
-.vs/
-_t/
-switchboard.json
-CtrlWheel.exe
 dist/

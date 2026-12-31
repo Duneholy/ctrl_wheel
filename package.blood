@@ -13,7 +13,7 @@ Package {
     ffi: Ffi {
         symbols: ["cw_*"]
         windows: Link {
-            c_sources: ["windows/Win32.c"]
+            c_sources: ["windows/Win32.c", "windows/Clipboard.c", "windows/Tray.c", "windows/Overlay.c"]
             libs: ["user32", "gdi32", "shell32", "ole32", "advapi32", "comdlg32", "comctl32", "uuid"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
