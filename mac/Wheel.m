@@ -4,11 +4,131 @@
 NSPanel *CWOverlay;
 static NSPoint origin;
 static NSColor *accent;
-static NSColor *fill;
-static NSMutableArray<NSView *> *buttons;
+static NSInteger strength;
+static NSPoint lastLight;
+static NSView *deck;
 static NSTextField *pill;
-static NSView *card;
-static NSView *center;
+
+// The mask contains only the light reflected at the rim. The system glass
+// view composites the live background behind it without screen capture.
+static CAGradientLayer *rim(NSRect bounds, CGFloat radius, CGFloat scale) {
+    NSInteger width = lround(NSWidth(bounds) * scale), height = lround(NSHeight(bounds) * scale);
+    NSBitmapImageRep *image = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+        pixelsWide:width pixelsHigh:height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+        isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:width*4 bitsPerPixel:32];
+    if (!image || !cw_glass_mask(width, height, radius, scale, image.bitmapData, width*height*4)) return nil;
+    CALayer *mask = [CALayer layer];
+    mask.contents = (__bridge id)image.CGImage;
+    mask.contentsScale = scale;
+    mask.frame = bounds;
+    CAGradientLayer *shine = [CAGradientLayer layer];
+    shine.frame = bounds;
+    shine.colors = @[(__bridge id)[NSColor colorWithWhite:1 alpha:0.98].CGColor,
+                     (__bridge id)[NSColor colorWithWhite:1 alpha:0.46].CGColor,
+                     (__bridge id)[NSColor colorWithWhite:0 alpha:0.11].CGColor,
+                     (__bridge id)[NSColor colorWithWhite:1 alpha:0.35].CGColor,
+                     (__bridge id)[NSColor colorWithWhite:1 alpha:0.86].CGColor];
+    CWGlassLight light = cw_glass_light(0, 0);
+    shine.startPoint = CGPointMake(light.x, light.y);
+    shine.endPoint = CGPointMake(1-light.x, 1-light.y);
+    shine.mask = mask;
+    return shine;
+}
+
+@interface CWPane : NSView
+@property NSView *material;
+@property NSView *body;
+@property CAGradientLayer *highlight;
+@property CAShapeLayer *selection;
+- (instancetype)initWithFrame:(NSRect)frame radius:(CGFloat)radius opacity:(NSInteger)value;
+- (void)setOpacity:(NSInteger)value;
+- (void)respond;
+@end
+
+@implementation CWPane
+- (instancetype)initWithFrame:(NSRect)frame radius:(CGFloat)radius opacity:(NSInteger)value {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.wantsLayer = YES;
+    _body = [[NSView alloc] initWithFrame:self.bounds];
+    _body.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _body.wantsLayer = YES;
+    _body.layer.cornerRadius = radius;
+    _body.layer.masksToBounds = YES;
+    if (@available(macOS 26.0, *)) {
+        NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:self.bounds];
+        glass.style = NSGlassEffectViewStyleClear;
+        glass.cornerRadius = radius;
+        glass.contentView = _body;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+        if (@available(macOS 27.0, *)) glass.effectIsInteractive = radius >= 40;
+#endif
+        _material = glass;
+    } else {
+        NSVisualEffectView *blur = [[NSVisualEffectView alloc] initWithFrame:self.bounds];
+        blur.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+        blur.material = NSVisualEffectMaterialPopover;
+        blur.state = NSVisualEffectStateActive;
+        blur.maskImage = [NSImage imageWithSize:frame.size flipped:NO drawingHandler:^BOOL(NSRect rect) {
+            [NSColor.blackColor setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius] fill];
+            return YES;
+        }];
+        [blur addSubview:_body];
+        _material = blur;
+    }
+    [self addSubview:_material];
+
+    CGFloat scale = CWOverlay.screen.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor;
+    _highlight = rim(self.bounds, radius, scale);
+    if (_highlight) [_body.layer addSublayer:_highlight];
+    _selection = [CAShapeLayer layer];
+    _selection.frame = self.bounds;
+    CGPathRef path = CGPathCreateWithRoundedRect(NSInsetRect(self.bounds, 2.5, 2.5), radius-2.5, radius-2.5, NULL);
+    _selection.path = path;
+    CGPathRelease(path);
+    _selection.fillColor = nil;
+    _selection.lineWidth = 2;
+    _selection.hidden = YES;
+    [_body.layer addSublayer:_selection];
+    [self setOpacity:value];
+    return self;
+}
+
+- (void)setOpacity:(NSInteger)value {
+    NSAppearance *appearance = NSApp.effectiveAppearance;
+    self.body.appearance = appearance;
+    [appearance performAsCurrentDrawingAppearance:^{
+        NSColor *base = [NSColor.windowBackgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        self.body.layer.backgroundColor = [base colorWithAlphaComponent:cw_glass_density(value)].CGColor;
+    }];
+}
+
+// The overlay passes clicks through to the foreground app. Drive the spring
+// from Blood's selection changes without moving the hit targets or taking focus.
+- (void)respond {
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+    CALayer *layer = self.layer;
+    CGFloat dx = (0.5 - layer.anchorPoint.x) * NSWidth(self.bounds);
+    CGFloat dy = (0.5 - layer.anchorPoint.y) * NSHeight(self.bounds);
+    double sizes[31];
+    CAKeyframeAnimation *spring = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
+    spring.duration = cw_glass_spring(sizes, sizeof(sizes) / sizeof(sizes[0]));
+    NSMutableArray *values = [NSMutableArray arrayWithCapacity:31];
+    for (NSUInteger i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        CATransform3D press = CATransform3DMakeTranslation(dx, dy, 0);
+        press = CATransform3DScale(press, sizes[i], sizes[i], 1);
+        press = CATransform3DTranslate(press, -dx, -dy, 0);
+        [values addObject:[NSValue valueWithCATransform3D:press]];
+    }
+    spring.values = values;
+    [layer addAnimation:spring forKey:@"selection"];
+}
+@end
+
+static NSMutableArray<CWPane *> *buttons;
+static CWPane *card;
+static CWPane *center;
 
 NSRect cw_screen(void) {
     NSPoint cursor = NSEvent.mouseLocation;
@@ -18,36 +138,35 @@ NSRect cw_screen(void) {
     return NSScreen.mainScreen.visibleFrame;
 }
 
-static NSTextField *label(NSView *view, NSRect frame, NSString *text, CGFloat size, CGFloat weight) {
+static NSTextField *label(CWPane *pane, NSRect frame, NSString *text, CGFloat size, CGFloat weight) {
     NSTextField *field = [NSTextField labelWithString:text];
     field.frame = frame;
     field.font = [NSFont systemFontOfSize:size weight:weight];
     field.textColor = NSColor.labelColor;
     field.lineBreakMode = NSLineBreakByTruncatingTail;
     field.maximumNumberOfLines = 1;
-    if (fill.alphaComponent < 0.6) {
-        NSShadow *halo = [NSShadow new];
-        halo.shadowOffset = NSZeroSize;
-        halo.shadowBlurRadius = 2;
-        halo.shadowColor = [fill colorWithAlphaComponent:0.95];
-        field.shadow = halo;
-    }
-    [view addSubview:field];
+    [pane.body addSubview:field];
     return field;
 }
 
-// Keep a single translucent fill beneath the content. AppKit materials adapt
-// independently to the desktop and can make a low-opacity fill look opaque.
-static NSView *surface(NSRect frame, CGFloat radius) {
-    NSView *view = [[NSView alloc] initWithFrame:frame];
-    view.wantsLayer = YES;
-    view.layer.cornerRadius = radius;
-    view.layer.masksToBounds = YES;
-    view.layer.backgroundColor = fill.CGColor;
-    view.layer.borderWidth = 1;
-    view.layer.borderColor = [NSColor.separatorColor colorWithAlphaComponent:0.48].CGColor;
-    [CWOverlay.contentView addSubview:view];
-    return view;
+static CWPane *surface(NSRect frame, CGFloat radius) {
+    CWPane *pane = [[CWPane alloc] initWithFrame:frame radius:radius opacity:strength];
+    [deck addSubview:pane];
+    return pane;
+}
+
+static void setupDeck(void) {
+    deck = [[NSView alloc] initWithFrame:CWOverlay.contentView.bounds];
+    deck.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    if (@available(macOS 26.0, *)) {
+        NSGlassEffectContainerView *group = [[NSGlassEffectContainerView alloc] initWithFrame:deck.frame];
+        group.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        group.spacing = 0;
+        group.contentView = deck;
+        [CWOverlay.contentView addSubview:group];
+    } else {
+        [CWOverlay.contentView addSubview:deck];
+    }
 }
 
 void cw_begin(double x, double y, const uint8_t *hex, size_t len, uint64_t opacity) {
@@ -65,14 +184,13 @@ void cw_begin(double x, double y, const uint8_t *hex, size_t len, uint64_t opaci
         CWOverlay.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
             NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
         CWOverlay.animationBehavior = NSWindowAnimationBehaviorNone;
+        setupDeck();
     }
     [CWOverlay setFrame:frame display:NO];
     origin = NSMakePoint(x - frame.origin.x, y - frame.origin.y);
     accent = CWColor(hex, len);
-    [CWOverlay.effectiveAppearance performAsCurrentDrawingAppearance:^{
-        NSColor *base = [NSColor.windowBackgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-        fill = [base colorWithAlphaComponent:opacity / 100.0];
-    }];
+    strength = opacity;
+    lastLight = NSMakePoint(-1, -1);
     buttons = [NSMutableArray array];
     center = surface(NSMakeRect(origin.x - 43, origin.y - 14, 86, 28), 14);
     pill = label(center, NSMakeRect(2, 5, 82, 17), @"Paste", 12, NSFontWeightSemibold);
@@ -81,21 +199,40 @@ void cw_begin(double x, double y, const uint8_t *hex, size_t len, uint64_t opaci
 
 void cw_button(double x, double y, const uint8_t *title, size_t length, const uint8_t *icon, size_t iconLen) {
     NSString *name = CWString(title, length);
-    NSView *view = surface(NSMakeRect(origin.x + x - 46, origin.y + y - 46, 92, 92), 46);
+    CWPane *pane = surface(NSMakeRect(origin.x + x - 46, origin.y + y - 46, 92, 92), 46);
     NSImage *symbol = [NSImage imageWithSystemSymbolName:CWString(icon, iconLen) accessibilityDescription:name];
     NSImageView *image = [NSImageView imageViewWithImage:[symbol imageWithSymbolConfiguration:
         [NSImageSymbolConfiguration configurationWithPointSize:18 weight:NSFontWeightMedium]]];
     image.frame = NSMakeRect(30, 45, 32, 24);
     image.contentTintColor = NSColor.labelColor;
-    [view addSubview:image];
-    NSTextField *caption = label(view, NSMakeRect(4, 24, 84, 17), name, 12, NSFontWeightSemibold);
+    [pane.body addSubview:image];
+    NSTextField *caption = label(pane, NSMakeRect(4, 24, 84, 17), name, 12, NSFontWeightSemibold);
     caption.alignment = NSTextAlignmentCenter;
-    [buttons addObject:view];
+    [buttons addObject:pane];
 }
 
-static void highlight(NSView *view, BOOL active) {
-    view.layer.borderWidth = active ? 2 : 1;
-    view.layer.borderColor = active ? accent.CGColor : [NSColor.separatorColor colorWithAlphaComponent:0.5].CGColor;
+static void highlight(CWPane *pane, BOOL active) {
+    BOOL wasActive = !pane.selection.hidden;
+    if (active == wasActive) return;
+    pane.selection.strokeColor = [accent colorWithAlphaComponent:0.92].CGColor;
+    pane.selection.hidden = !active;
+    if (active) [pane respond];
+}
+
+void CWUpdateLight(NSPoint screenPoint) {
+    if (!CWOverlay.visible) return;
+    NSPoint p = [CWOverlay convertPointFromScreen:screenPoint];
+    if (NSEqualPoints(p, lastLight)) return;
+    lastLight = p;
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (CWPane *pane in deck.subviews) {
+        CWGlassLight light = cw_glass_light(p.x - NSMidX(pane.frame), p.y - NSMidY(pane.frame));
+        pane.highlight.startPoint = CGPointMake(light.x, light.y);
+        pane.highlight.endPoint = CGPointMake(1-light.x, 1-light.y);
+    }
+    [CATransaction commit];
 }
 
 void cw_highlight(int64_t index, const uint8_t *text, size_t len) {
@@ -105,8 +242,14 @@ void cw_highlight(int64_t index, const uint8_t *text, size_t len) {
 }
 
 void cw_card(double top, double height, const uint8_t *title, size_t len, const uint8_t *meta, size_t metaLen) {
-    [card removeFromSuperview];
-    card = surface(NSMakeRect(origin.x - 170, origin.y + top - height, 340, height), MIN(16, height/2));
+    NSRect frame = NSMakeRect(origin.x - 170, origin.y + top - height, 340, height);
+    if (!card || !NSEqualRects(card.frame, frame)) {
+        [card removeFromSuperview];
+        card = surface(frame, MIN(18, height/2));
+    } else {
+        // Keep the live lens in place while highlighting different history rows.
+        card.body.subviews = @[];
+    }
     if (height == 28) {
         NSTextField *hint = label(card, NSMakeRect(4, 5, 332, 17), CWString(title, len), 12, NSFontWeightRegular);
         hint.alignment = NSTextAlignmentCenter;
@@ -114,7 +257,6 @@ void cw_card(double top, double height, const uint8_t *title, size_t len, const 
         label(card, NSMakeRect(16, height - 30, 90, 18), CWString(title, len), 13, NSFontWeightSemibold);
         NSTextField *detail = label(card, NSMakeRect(106, height - 30, 218, 18), CWString(meta, metaLen), 12, NSFontWeightRegular);
         detail.alignment = NSTextAlignmentRight;
-        if (fill.alphaComponent >= 0.6) detail.textColor = NSColor.secondaryLabelColor;
     } else {
         label(card, NSMakeRect(16, height - 26, 308, 18), CWString(meta, metaLen), 13, NSFontWeightSemibold);
     }
@@ -127,7 +269,7 @@ void cw_line(double offset, const uint8_t *bytes, size_t len, bool selected) {
         band.wantsLayer = YES;
         band.layer.cornerRadius = 6;
         band.layer.backgroundColor = [accent colorWithAlphaComponent:0.22].CGColor;
-        [card addSubview:band];
+        [card.body addSubview:band];
     }
     label(card, NSMakeRect(16, y - 9, 308, 18), CWString(bytes, len), 13, NSFontWeightRegular);
 }
@@ -139,7 +281,67 @@ void cw_show(void) {
 
 void cw_hide(void) {
     [CWOverlay orderOut:nil];
-    CWOverlay.contentView.subviews = @[];
+    deck.subviews = @[];
     buttons = nil;
-    card = center = pill = nil;
+    card = center = nil;
+    pill = nil;
+}
+
+// The slider uses a sample, never the clipboard or a live shortcut.
+static __weak CWPane *sample;
+
+NSView *CWGlassSample(NSInteger value) {
+    NSView *canvas = [[NSView alloc] initWithFrame:NSMakeRect(0, 62, 280, 76)];
+    canvas.wantsLayer = YES;
+    canvas.layer.cornerRadius = 14;
+    canvas.layer.masksToBounds = YES;
+    CAGradientLayer *gradient = [CAGradientLayer layer];
+    gradient.frame = canvas.bounds;
+    gradient.colors = @[(__bridge id)NSColor.systemTealColor.CGColor,
+                        (__bridge id)NSColor.systemIndigoColor.CGColor,
+                        (__bridge id)NSColor.systemPinkColor.CGColor];
+    gradient.startPoint = CGPointMake(0, 0);
+    gradient.endPoint = CGPointMake(1, 0.6);
+    [canvas.layer addSublayer:gradient];
+    for (int i = 0; i < 10; i++) {
+        CALayer *stripe = [CALayer layer];
+        stripe.backgroundColor = [NSColor colorWithWhite:1 alpha:0.3].CGColor;
+        stripe.frame = CGRectMake(i * 32, -12, i % 3 == 0 ? 6 : 1, 100);
+        stripe.transform = CATransform3DMakeRotation(-0.4, 0, 0, 1);
+        [canvas.layer addSublayer:stripe];
+    }
+    CWPane *pane = [[CWPane alloc] initWithFrame:NSMakeRect(74, 15, 132, 46) radius:23 opacity:value];
+    label(pane, NSMakeRect(3, 14, 126, 18), @"Plain text", 13, NSFontWeightSemibold).alignment = NSTextAlignmentCenter;
+    [canvas addSubview:pane];
+    sample = pane;
+    return canvas;
+}
+
+void CWPreviewOpacity(NSInteger value) { [sample setOpacity:value]; }
+
+bool CWCheckSurfaces(NSInteger value) {
+    [CWOverlay.contentView layoutSubtreeIfNeeded];
+    if (deck.subviews.count != 6 || !card || !center || buttons.count != 4) return false;
+    if (@available(macOS 26.0, *)) {
+        NSGlassEffectContainerView *group = (NSGlassEffectContainerView *)CWOverlay.contentView.subviews.firstObject;
+        if (![group isKindOfClass:NSGlassEffectContainerView.class] || group.contentView != deck) return false;
+    }
+    CGColorRef fill = center.body.layer.backgroundColor;
+    if (!fill || fabs(CGColorGetAlpha(fill) - cw_glass_density(value)) > 0.001) return false;
+    for (CWPane *pane in deck.subviews) {
+        if (pane.highlight.superlayer != pane.body.layer || pane.selection.superlayer != pane.body.layer ||
+            !CGColorEqualToColor(fill, pane.body.layer.backgroundColor) ||
+            pane.body.subviews.count == 0 || !NSEqualSizes(pane.bounds.size, pane.body.bounds.size)) return false;
+        if (@available(macOS 26.0, *)) {
+            if (![pane.material isKindOfClass:NSGlassEffectView.class]) return false;
+            NSGlassEffectView *glass = (NSGlassEffectView *)pane.material;
+            if (glass.style != NSGlassEffectViewStyleClear || glass.contentView != pane.body ||
+                glass.cornerRadius != pane.body.layer.cornerRadius) return false;
+        } else if (![pane.material isKindOfClass:NSVisualEffectView.class]) return false;
+    }
+    NSView *canvas = CWGlassSample(1);
+    CWPane *preview = canvas.subviews.firstObject;
+    if (CGColorGetAlpha(preview.body.layer.backgroundColor) != 0) return false;
+    CWPreviewOpacity(value);
+    return CGColorEqualToColor(fill, preview.body.layer.backgroundColor);
 }

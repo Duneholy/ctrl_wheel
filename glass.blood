@@ -1,0 +1,84 @@
+namespace ctrlwheel
+
+// AppKit composites the live background. Blood supplies the light mask, tint,
+// pointer response and motion without reading pixels from the user's screen.
+@export("cw_glass_density")
+pub fn glass_density(percent: u64) -> f64 {
+    let t = (std.num.clamp(percent, 1, 100) - 1).to_f64() / 99.0
+    // Preserve the clear lens at the low end and leave the highlights visible
+    // even at the frosted end. This is the wash under the text, not view alpha.
+    0.78 * t * t
+}
+
+@repr(C) @derive(Copy)
+pub struct GlassLight { x: f64, y: f64 }
+
+// The reflected light follows the pointer gently, even at the screen edges.
+@export("cw_glass_light")
+pub fn glass_light(dx: f64, dy: f64) -> GlassLight {
+    GlassLight {
+        x: 0.13 + 0.18 * std.f64.tanh(dx / 95.0)
+        y: 0.87 + 0.18 * std.f64.tanh(dy / 95.0)
+    }
+}
+
+// One-dimensional profile of a curved glass edge. A thin bright lip, then a
+// second, softer reflection inside the bevel. The center stays fully clear.
+priv fn edge_light(inset: f64, bevel: f64, scale: f64) -> u8 {
+    if inset < 0.0 || inset >= bevel { return 0 }
+    let lip = std.f64.max(0.0, 1.0 - std.f64.abs(inset - 0.65) / 0.92)
+    let inner = std.f64.max(0.0, 1.0 - std.f64.abs(inset / bevel - 0.56) / 0.44)
+    let coverage = std.f64.min(1.0, 0.5 + inset * scale)
+    let energy = std.f64.min(1.0, lip + 0.21 * inner * inner)
+    (255.0 * coverage * energy + 0.5).to_u8()
+}
+
+// Signed distance to a rounded rectangle. The same geometry covers the round
+// buttons, central capsule and rounded preview. The mask is built once per
+// surface, never in the pointer tracking loop. Output is premultiplied RGBA.
+@export("cw_glass_mask")
+pub fn glass_mask(width: u64, height: u64, radius: f64, scale: f64, mut rgba: [u8]) -> bool {
+    if width == 0 || height == 0 || width > 4096 || height > 4096 { return false }
+    if rgba.len() != width * height * 4 || !(scale >= 1.0 && scale <= 8.0) { return false }
+    let half_w = width.to_f64() * 0.5
+    let half_h = height.to_f64() * 0.5
+    let r = radius * scale
+    if !(r > 0.0 && r <= std.f64.min(half_w, half_h)) { return false }
+    let bevel = std.f64.clamp(radius * 0.19, 3.2, 6.0)
+    let inside = std.f64.max(0.0, r - bevel * scale)
+    for y in 0..height {
+        let dy = std.f64.max(0.0, std.f64.abs(y.to_f64() + 0.5 - half_h) - (half_h - r))
+        for x in 0..width {
+            let dx = std.f64.max(0.0, std.f64.abs(x.to_f64() + 0.5 - half_w) - (half_w - r))
+            let squared = dx * dx + dy * dy
+            let a: u8 = 0
+            if squared >= inside * inside && squared <= r * r {
+                a = edge_light((r - std.f64.sqrt(squared)) / scale, bevel, scale)
+            }
+            let at = (y * width + x) * 4
+            rgba[at] = a
+            rgba[at + 1] = a
+            rgba[at + 2] = a
+            rgba[at + 3] = a
+        }
+    }
+    true
+}
+
+// Unit mass, spring stiffness 510 and damping 25. Solve the underdamped
+// response analytically so motion does not depend on the input timer.
+@export("cw_glass_spring")
+pub fn glass_spring(mut frames: [f64]) -> f64 {
+    if frames.len() < 2 { return 0.0 }
+    let duration = 0.48
+    let decay = 12.5
+    let freq = std.f64.sqrt(510.0 - decay * decay)
+    let last = frames.len() - 1
+    for i in 0..last {
+        let t = duration * i.to_f64() / last.to_f64()
+        let (s, c) = std.f64.sin_cos(freq * t)
+        frames[i] = 1.0 - 0.06 * std.f64.exp(-decay * t) * (c + decay * s / freq)
+    }
+    frames[last] = 1.0
+    duration
+}

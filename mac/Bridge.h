@@ -23,3 +23,14 @@ extern bool CWTesting;
 extern NSUInteger CWTestPastes;
 void CWRestoreClipboard(void);
 void cw_hide(void);
+// Stateless rendering entry points exported by glass.blood.
+typedef struct { double x, y; } CWGlassLight;
+double cw_glass_density(uint64_t percent);
+CWGlassLight cw_glass_light(double dx, double dy);
+bool cw_glass_mask(uint64_t width, uint64_t height, double radius, double scale, uint8_t *bytes, size_t length);
+double cw_glass_spring(double *values, size_t count);
+
+bool CWCheckSurfaces(NSInteger value);
+void CWUpdateLight(NSPoint screenPoint);
+NSView *CWGlassSample(NSInteger value);
+void CWPreviewOpacity(NSInteger value);

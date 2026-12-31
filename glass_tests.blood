@@ -1,0 +1,33 @@
+namespace ctrlwheel
+
+test "clear to frosted glass retains the live backdrop at every slider position" {
+    assert glass_density(0) == 0.0 && glass_density(1) == 0.0
+    assert glass_density(100) < 1.0 && glass_density(100) == glass_density(120)
+    for i in 1..100 { assert glass_density(i + 1) > glass_density(i) }
+    let left = glass_light(-120.0, 0.0)
+    let right = glass_light(120.0, 0.0)
+    assert left.x < right.x && left.y == right.y
+    assert glass_light(0.0, 1.0).y > glass_light(0.0, -1.0).y
+}
+
+test "Retina rims follow both circles and rounded cards with a clear interior" {
+    let bytes: Vec<u8> = Vec.filled(184 * 184 * 4, 17)
+    assert glass_mask(184, 184, 46.0, 2.0, mut bytes)
+    assert bytes[0] == 0 && bytes[4 * (92 * 184 + 92) + 3] == 0
+    let peak = 4 * (184 + 92)
+    assert bytes[peak] > 170 && bytes[peak] == bytes[peak + 3]
+    assert bytes[peak] == bytes[4 * (182 * 184 + 92)]
+    let mask: Vec<u8> = Vec.filled(340 * 100 * 4, 17)
+    assert glass_mask(340, 100, 18.0, 1.0, mut mask)
+    assert mask[0] == 0 && mask[4 * 170] > 150 && mask[4 * (50 * 340 + 170)] == 0
+    assert !glass_mask(340, 101, 18.0, 1.0, mut mask)
+    assert !glass_mask(340, 100, 51.0, 1.0, mut mask)
+}
+
+test "selection springs from a light press back to exactly the original size" {
+    let frames: Vec<f64> = Vec.filled(49, 0.0)
+    assert glass_spring(mut frames) == 0.48
+    assert std.f64.abs(frames[0] - 0.94) < 0.00001
+    assert frames[16] > 1.0 && frames[16] < 1.02
+    assert frames[48] == 1.0
+}

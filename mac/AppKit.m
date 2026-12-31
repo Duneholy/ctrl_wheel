@@ -38,7 +38,9 @@ int isManualLoginItem(void) {
 static bool deliver(CWEvent event) {
     NSPoint p = tracking ? NSEvent.mouseLocation : NSZeroPoint;
     uint64_t now = (uint64_t)(NSProcessInfo.processInfo.systemUptime * 1000);
-    return cw_event(session, event, now, p.x, p.y);
+    bool handled = cw_event(session, event, now, p.x, p.y);
+    if (tracking && event == CWTick) CWUpdateLight(p);
+    return handled;
 }
 
 void cw_tracking(bool active) {
@@ -160,9 +162,10 @@ void cw_pick_opacity(uint64_t opacity) {
         inDialog = YES;
         CtrlWheel *controller = (CtrlWheel *)NSApp.delegate;
         NSAlert *alert = [NSAlert new];
-        alert.messageText = @"Wheel and preview opacity";
-        alert.informativeText = @"1% almost transparent · 100% opaque";
-        NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 280, 62)];
+        alert.messageText = @"Glass opacity";
+        alert.informativeText = @"From clear to frosted, for both the wheel and its preview.";
+        NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 280, 138)];
+        [box addSubview:CWGlassSample(opacity)];
         NSSlider *slider = [NSSlider sliderWithValue:opacity minValue:1 maxValue:100 target:controller action:@selector(slide:)];
         slider.frame = NSMakeRect(0, 0, 280, 26);
         controller.readout = [NSTextField labelWithString:[NSString stringWithFormat:@"%llu%%", opacity]];
@@ -204,6 +207,7 @@ static BOOL setupTray(void) {
 }
 - (void)selectItem:(NSMenuItem *)sender { cw_action(session, sender.tag, 0); }
 - (void)slide:(NSSlider *)slider {
+    CWPreviewOpacity(slider.integerValue);
     self.readout.stringValue = [NSString stringWithFormat:@"%ld%%", (long)slider.integerValue];
 }
 - (void)acceptColor:(id)sender {
@@ -238,17 +242,6 @@ static BOOL setupTray(void) {
 - (void)applicationWillTerminate:(NSNotification *)note { CWRestoreClipboard(); }
 @end
 
-static bool checkSurfaces(CGFloat opacity) {
-    NSArray<NSView *> *views = CWOverlay.contentView.subviews;
-    if (views.count != 6) return false;
-    CGColorRef fill = views.firstObject.layer.backgroundColor;
-    if (!fill || fabs(CGColorGetAlpha(fill) - opacity) > 0.001) return false;
-    for (NSView *view in views) {
-        if (!CGColorEqualToColor(fill, view.layer.backgroundColor)) return false;
-    }
-    return true;
-}
-
 // Exercise the real AppKit views and Blood callbacks without a global tap or the general pasteboard.
 static uint8_t smokeTest(CtrlWheel *controller) {
     if (!setupTray() || ![NSBundle.mainBundle URLForResource:@"CtrlWheel" withExtension:@"icns"]) return 2;
@@ -267,9 +260,9 @@ static uint8_t smokeTest(CtrlWheel *controller) {
     cw_event(session, CWTick, 0, x, y);
     if (!cw_event(session, CWPress, 1, x, y)) return 4;
     cw_event(session, CWTick, 306, x, y);
-    if (!checkSurfaces(0.10)) return 5;
+    if (!CWCheckSurfaces(10)) return 5;
     cw_event(session, CWTick, 325, x, y + 92);
-    if (!checkSurfaces(0.10)) return 14;
+    if (!CWCheckSurfaces(10)) return 14;
     cw_event(session, CWClick, 350, x, y + 92);
     cw_event(session, CWRelease, 355, x, y);
     if (CWTestPastes != 1 || ![[CWBoard stringForType:NSPasteboardTypeString] isEqual:@"Имя\tQty\nA\t2"]) return 6;
@@ -278,7 +271,7 @@ static uint8_t smokeTest(CtrlWheel *controller) {
     cw_action(session, 17, 100);
     cw_event(session, CWPress, 400, x, y);
     cw_event(session, CWTick, 710, x, y);
-    if (!checkSurfaces(1.0)) return 15;
+    if (!CWCheckSurfaces(100)) return 15;
     cw_event(session, CWRelease, 735, x, y - 92);
     if (![[CWBoard stringForType:NSPasteboardTypeString] isEqual:@"• Имя,Qty\n• A,2"]) return 8;
     [CWBoard clearContents];
