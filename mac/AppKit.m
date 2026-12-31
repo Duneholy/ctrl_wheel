@@ -48,7 +48,7 @@ void cw_tracking(bool active) {
     if (CWTesting) return;
     [timer invalidate];
     timer = [NSTimer timerWithTimeInterval:active ? 1.0/60 : 0.15 repeats:YES block:^(__unused NSTimer *t) {
-        if (inDialog) return;
+        if (inDialog || !tap) return;
         if (IsSecureEventInputEnabled()) {
             if (tracking) deliver(CWReset);
             return;
@@ -106,6 +106,7 @@ static void installTap(void) {
     tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, mask, filter, NULL);
     if (!tap) return;
     CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(NULL, tap, 0);
+    if (!source) { CFRelease(tap); tap = NULL; return; }
     CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
     CFRelease(source);
     CGEventTapEnable(tap, true);
@@ -114,12 +115,69 @@ static void installTap(void) {
 
 void cw_retry(void) { dispatch_async(dispatch_get_main_queue(), ^{ installTap(); }); }
 void cw_quit(void) { dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; }); }
-void cw_prompt(void) {
-    if (!AXIsProcessTrusted()) {
-        NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
-        AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+static void chooseThemeAccess(void) {
+    inDialog = YES;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Match the active window’s theme?";
+    alert.informativeText = @"With Screen Recording permission, CtrlWheel checks a 48 × 32 image of the active window when the wheel opens. It never saves or sends the image. You can also use the Mac’s appearance everywhere.";
+    [alert addButtonWithTitle:@"Match Active Window"];
+    [alert addButtonWithTitle:@"Use System Theme"];
+    [NSApp activate];
+    BOOL match = [alert runModal] == NSAlertFirstButtonReturn;
+    [NSUserDefaults.standardUserDefaults setBool:match forKey:CWMatchWindow];
+    if (match && !CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) {
+        cw_action(session, 26, 0);
     }
-    if (!CGPreflightListenEventAccess()) CGRequestListenEventAccess();
+    inDialog = NO;
+}
+
+void cw_theme_prompt(void) { dispatch_async(dispatch_get_main_queue(), ^{ chooseThemeAccess(); }); }
+
+static uint64_t requested;
+
+static void checkAccess(void) {
+    if (inDialog || tracking) return;
+    installTap();
+    BOOL hooked = tap && CGEventTapIsEnabled(tap);
+    if (!hooked && cw_hint_dismissed(session)) return;
+    BOOL answered = [NSUserDefaults.standardUserDefaults objectForKey:CWMatchWindow] != nil;
+    CWMacAccess state = { .accessible = AXIsProcessTrusted(), .input = CGPreflightListenEventAccess(),
+                          .hooked = hooked, .themeAnswered = answered };
+    uint64_t step = cw_permission_step(&state);
+    if (step == requested) return;
+    requested = step;
+    if (step == 25) { chooseThemeAccess(); return; }
+    if (!step || step == 24) return;
+    // The timer advances to the next step after macOS reports a grant.
+    // Do not reopen a denied prompt on every timer tick.
+    inDialog = YES;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = step == 21 ? @"Allow CtrlWheel to paste" : @"Allow CtrlWheel to detect Command+V";
+    alert.informativeText = step == 21
+        ? @"Enable CtrlWheel under Accessibility (Device management & data access on some Macs). This lets the app send your chosen paste."
+        : @"Enable CtrlWheel under Input Monitoring. After both permissions are granted the shortcut starts automatically. If macOS asks about pasting, allow access to format text and keep recent copies in memory.";
+    [alert addButtonWithTitle:@"Continue"];
+    [alert addButtonWithTitle:@"Later"];
+    [NSApp activate];
+    if ([alert runModal] == NSAlertFirstButtonReturn) {
+        if (step == 21) {
+            NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+            AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+        } else if (!CGRequestListenEventAccess()) {
+            cw_action(session, 22, 0);
+        }
+    } else {
+        cw_action(session, 31, 0);
+    }
+    inDialog = NO;
+}
+
+void cw_prompt(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        cw_action(session, 32, 0);
+        requested = 0;
+        checkAccess();
+    });
 }
 
 void cw_open_settings(const uint8_t *bytes, size_t length) {
@@ -226,29 +284,30 @@ static BOOL setupTray(void) {
     if (CWTesting) return;
     if (!setupTray()) { NSLog(@"CtrlWheel tray image unavailable"); [NSApp terminate:nil]; return; }
     cw_tracking(false);
-    installTap();
-    [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(__unused NSTimer *t) { installTap(); }];
-    if (!tap && !cw_hint_dismissed(session)) {
-        inDialog = YES;
-        NSAlert *alert = [NSAlert new];
-        alert.messageText = @"CtrlWheel needs access to Command+V";
-        alert.informativeText = @"In Privacy & Security, enable CtrlWheel under Device management & data access (Accessibility) and Input Monitoring. You can reopen both from the Permissions menu.";
-        [alert addButtonWithTitle:@"Open Settings"];
-        [alert addButtonWithTitle:@"Later"];
-        [NSApp activate];
-        if ([alert runModal] == NSAlertFirstButtonReturn) cw_action(session, AXIsProcessTrusted() ? 22 : 21, 0);
-        if (!tap) cw_action(session, 31, 0);
-        inDialog = NO;
-    }
+    [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(__unused NSTimer *t) { checkAccess(); }];
+    checkAccess();
 }
 - (void)applicationWillTerminate:(NSNotification *)note { CWRestoreClipboard(); }
 @end
 
 // Exercise the real AppKit views and Blood callbacks without a global tap or the general pasteboard.
 static uint8_t smokeTest(CtrlWheel *controller) {
+    CWMacAccess access = {0};
+    if (cw_permission_step(&access) != 21) return 18;
+    access.accessible = true;
+    if (cw_permission_step(&access) != 22) return 19;
+    access.input = true;
+    if (cw_permission_step(&access) != 24) return 20;
+    access.hooked = true;
+    if (cw_permission_step(&access) != 25) return 21;
+    access.themeAnswered = true;
+    if (cw_permission_step(&access) != 0) return 22;
+    if (!CWCheckThemes()) return 16;
     if (!setupTray() || ![NSBundle.mainBundle URLForResource:@"CtrlWheel" withExtension:@"icns"]) return 2;
     [controller menuNeedsUpdate:tray.menu];
     if ([tray.menu itemWithTag:3].submenu.numberOfItems != 4) return 3;
+    NSMenu *permissions = [tray.menu itemWithTag:4].submenu;
+    for (NSInteger tag = 21; tag <= 26; tag++) if (![permissions itemWithTag:tag]) return 17;
     NSBitmapImageRep *logo = [NSBitmapImageRep imageRepWithData:tray.button.image.TIFFRepresentation];
     if (!logo || [logo colorAtX:0 y:0].alphaComponent > 0.1 ||
         [logo colorAtX:logo.pixelsWide / 2 y:logo.pixelsHigh * 3 / 10].alphaComponent < 0.9) return 10;

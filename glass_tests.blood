@@ -20,20 +20,19 @@ test "the glass slider controls the material even at one percent" {
     }
 }
 
-test "ink contrast follows only glyphs and leaves the space between them clear" {
-    let pixels: [u8; 16] = [255, 255, 255, 255, 0, 0, 0, 0, 127, 127, 127, 127, 128, 128, 128, 128]
-    assert glass_ink(false, mut pixels)
-    assert pixels[3] == 255 && pixels[15] == 255
-    for i in 0..3 {
-        assert pixels[i] == 116 && pixels[12 + i] == 116
-    }
-    for i in 4..12 { assert pixels[i] == 0 }
-    let emoji: [u8; 8] = [255, 120, 45, 255, 255, 255, 255, 255]
-    assert glass_ink(true, mut emoji)
-    assert emoji[0] == 0 && emoji[1] == 0 && emoji[2] == 0 && emoji[3] == 255
-    assert emoji[4] == 143 && emoji[7] == 255
-    let partial: [u8; 3] = [1, 2, 3]
-    assert !glass_ink(false, mut partial)
+test "the page can override browser chrome and the desktop in either direction" {
+    let page: [u8; 12] = [255, 255, 255, 255, 28, 31, 39, 255, 64, 64, 64, 255]
+    assert window_dark(false, page)
+    let doc: [u8; 12] = [12, 12, 12, 255, 218, 234, 237, 255, 255, 255, 255, 255]
+    assert !window_dark(true, doc)
+    let mixed: [u8; 12] = [0, 0, 0, 255, 128, 128, 128, 255, 129, 129, 129, 255]
+    assert !window_dark(true, mixed)
+}
+
+test "ambiguous and unavailable samples follow the system appearance" {
+    let split: [u8; 12] = [0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 0]
+    assert window_dark(true, split) && !window_dark(false, split)
+    assert window_dark(true, "") && !window_dark(false, "abc")
 }
 
 test "rim light follows the pointer" {

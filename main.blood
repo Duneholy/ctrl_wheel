@@ -35,6 +35,7 @@ priv extern service Desktop {
     fn pick_glass(opacity: u64, accent: [u8]) = "cw_pick_glass"
     fn open_settings(url: [u8]) = "cw_open_settings"
     fn prompt() = "cw_prompt"
+    fn theme_prompt() = "cw_theme_prompt"
     fn retry() = "cw_retry"
     fn quit() = "cw_quit"
 }

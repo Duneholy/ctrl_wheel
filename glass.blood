@@ -16,25 +16,20 @@ pub fn glass_optics(percent: u64) -> GlassOptics {
     GlassOptics { material, tint, outline: 0.28 + 0.64 * progress }
 }
 
-// AppKit draws white glyphs in premultiplied RGBA. Alpha limits the contrast
-// adjustment to their cores, leaving antialiasing to the original text.
-// The burn level compensates for the lighter glass in Aqua. Under colored
-// pixels (e.g. emoji) use black so the difference blend preserves their hue.
-@export("cw_glass_ink")
-pub fn glass_ink(dark: bool, mut rgba: [u8]) -> bool {
-    if rgba.len() % 4 != 0 { return false }
-    let burn: u8 = if dark { 143 } else { 116 }
+// One vote per sample across the foreground window. Ignore transparent
+// pixels and fall back to the system appearance on a tie or missing data.
+@export("cw_window_dark")
+pub fn window_dark(system_dark: bool, rgba: [u8]) -> bool {
+    if rgba.len() % 4 != 0 { return system_dark }
+    let dark: u64 = 0
+    let light: u64 = 0
     for i in 0..(rgba.len() / 4) {
         let at = i * 4
-        let a = rgba[at + 3]
-        let white = rgba[at] == a && rgba[at + 1] == a && rgba[at + 2] == a
-        let level = if a >= 128 && white { burn } else { 0 }
-        rgba[at] = level
-        rgba[at + 1] = level
-        rgba[at + 2] = level
-        rgba[at + 3] = if a >= 128 { 255 } else { 0 }
+        if rgba[at + 3] < 240 { continue }
+        let luma = 2126 * rgba[at].to_u32() + 7152 * rgba[at + 1].to_u32() + 722 * rgba[at + 2].to_u32()
+        if luma < 1280000 { dark += 1 } else { light += 1 }
     }
-    true
+    if dark == light { system_dark } else { dark > light }
 }
 
 @repr(C) @derive(Copy)

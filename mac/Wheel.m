@@ -42,28 +42,17 @@ static CAGradientLayer *rim(NSRect bounds, CGFloat radius, CGFloat scale) {
     return shine;
 }
 
-static CALayer *inkPass(CALayer *parent, NSString *mode) {
-    CALayer *layer = [CALayer layer];
-    layer.frame = parent.bounds;
-    layer.compositingFilter = mode;
-    [parent addSublayer:layer];
-    return layer;
-}
-
 @interface CWPane : NSView
 @property NSView *material;
 @property NSView *body;
-@property BOOL dark;
+@property NSColor *foreground;
 @property CAGradientLayer *highlight;
 @property CAShapeLayer *selection;
 @property NSView *ink;
-@property CALayer *desaturate;
-@property CALayer *burn;
-@property CALayer *dodge;
-@property CALayer *frost;
 @property CALayer *row;
 - (instancetype)initWithFrame:(NSRect)frame radius:(CGFloat)radius opacity:(NSInteger)value;
 - (void)setOpacity:(NSInteger)value;
+- (void)useAppearance:(NSAppearance *)appearance opacity:(NSInteger)value;
 - (void)respond;
 @end
 
@@ -114,27 +103,14 @@ static CALayer *inkPass(CALayer *parent, NSString *mode) {
         lens.frame = self.bounds;
         lens.contents = _highlight.mask.contents;
         lens.contentsScale = scale;
-        _frost = [CALayer layer];
-        _frost.frame = self.bounds;
-        [lens addSublayer:_frost];
         _material.layer.mask = lens;
     }
-    // Desaturate only under the glyphs. Burn and dodge map the blurred
-    // backdrop to black or white, then white ink inverts it.
-    _body.appearance = NSApp.effectiveAppearance;
-    _dark = [[_body.effectiveAppearance bestMatchFromAppearancesWithNames:
-        @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
-    _desaturate = inkPass(_body.layer, @"saturationBlendMode");
-    _burn = inkPass(_body.layer, @"colorBurnBlendMode");
-    _dodge = inkPass(_body.layer, @"colorDodgeBlendMode");
-    _dodge.backgroundColor = NSColor.whiteColor.CGColor;
-    _dodge.mask = [CALayer layer];
-    _dodge.mask.frame = self.bounds;
     _ink = [[NSView alloc] initWithFrame:self.bounds];
     _ink.wantsLayer = YES;
     [_body addSubview:_ink];
-    _ink.layer.compositingFilter = @"differenceBlendMode";
-    _ink.layer.opacity = 0.92;
+    _ink.layer.shadowOffset = CGSizeZero;
+    _ink.layer.shadowRadius = 0.8;
+    _ink.layer.shadowOpacity = 0.58;
     _selection = [CAShapeLayer layer];
     _selection.frame = self.bounds;
     CGPathRef path = CGPathCreateWithRoundedRect(NSInsetRect(self.bounds, 2.5, 2.5), radius-2.5, radius-2.5, NULL);
@@ -144,13 +120,25 @@ static CALayer *inkPass(CALayer *parent, NSString *mode) {
     _selection.lineWidth = 2;
     _selection.hidden = YES;
     [_body.layer addSublayer:_selection];
-    [self setOpacity:value];
+    [self useAppearance:CWOverlay.appearance ?: NSApp.effectiveAppearance opacity:value];
     return self;
+}
+
+- (void)useAppearance:(NSAppearance *)appearance opacity:(NSInteger)value {
+    self.appearance = appearance;
+    BOOL dark = CWIsDark(appearance);
+    self.foreground = [NSColor colorWithWhite:dark ? 0.98 : 0.09 alpha:1];
+    self.ink.layer.shadowColor = (dark ? NSColor.blackColor : NSColor.whiteColor).CGColor;
+    for (NSView *child in self.ink.subviews) {
+        if ([child isKindOfClass:NSTextField.class]) ((NSTextField *)child).textColor = self.foreground;
+        if ([child isKindOfClass:NSImageView.class]) ((NSImageView *)child).contentTintColor = self.foreground;
+    }
+    [self setOpacity:value];
 }
 
 - (void)setOpacity:(NSInteger)value {
     CWGlassOptics optics = cw_glass_optics(value);
-    NSColor *tint = self.dark ? [NSColor colorWithSRGBRed:0.23 green:0.26 blue:0.30 alpha:optics.tint]
+    NSColor *tint = CWIsDark(self.appearance) ? [NSColor colorWithSRGBRed:0.23 green:0.26 blue:0.30 alpha:optics.tint]
                               : [NSColor colorWithSRGBRed:0.72 green:0.76 blue:0.82 alpha:optics.tint];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -159,24 +147,6 @@ static CALayer *inkPass(CALayer *parent, NSString *mode) {
     } else self.material.alphaValue = optics.material;
     self.body.layer.backgroundColor = tint.CGColor;
     self.selection.opacity = optics.outline;
-    [CATransaction commit];
-}
-
-- (void)layout {
-    [super layout];
-    // Rasterize our own labels and symbols once per layout. No pixels from
-    // the desktop, the material or the history selection go into this mask.
-    NSBitmapImageRep *image = bitmap(self.bounds, self.window.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor);
-    if (!image) return;
-    [self.ink cacheDisplayInRect:self.ink.bounds toBitmapImageRep:image];
-    if (!cw_glass_ink(self.dark, image.bitmapData, image.bytesPerPlane)) return;
-    id mask = (__bridge id)image.CGImage;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    self.frost.contents = mask;
-    self.desaturate.contents = mask;
-    self.burn.contents = mask;
-    self.dodge.mask.contents = mask;
     [CATransaction commit];
 }
 
@@ -218,11 +188,10 @@ static NSTextField *label(CWPane *pane, NSRect frame, NSString *text, CGFloat si
     NSTextField *field = [NSTextField labelWithString:text];
     field.frame = frame;
     field.font = [NSFont systemFontOfSize:size weight:weight];
-    field.textColor = NSColor.whiteColor;
+    field.textColor = pane.foreground;
     field.lineBreakMode = NSLineBreakByTruncatingTail;
     field.maximumNumberOfLines = 1;
     [pane.ink addSubview:field];
-    pane.needsLayout = YES;
     return field;
 }
 
@@ -249,6 +218,7 @@ void cw_begin(double x, double y, const uint8_t *hex, size_t len, uint64_t opaci
         CWOverlay.animationBehavior = NSWindowAnimationBehaviorNone;
         deck = CWOverlay.contentView;
     }
+    CWOverlay.appearance = NSApp.effectiveAppearance;
     [CWOverlay setFrame:frame display:NO];
     origin = NSMakePoint(x - frame.origin.x, y - frame.origin.y);
     accent = CWColor(hex, len);
@@ -267,7 +237,7 @@ void cw_button(double x, double y, const uint8_t *title, size_t length, const ui
     NSImageView *image = [NSImageView imageViewWithImage:[symbol imageWithSymbolConfiguration:
         [NSImageSymbolConfiguration configurationWithPointSize:18 weight:NSFontWeightMedium]]];
     image.frame = NSMakeRect(30, 45, 32, 24);
-    image.contentTintColor = NSColor.whiteColor;
+    image.contentTintColor = pane.foreground;
     [pane.ink addSubview:image];
     NSTextField *caption = label(pane, NSMakeRect(4, 24, 84, 17), name, 12, NSFontWeightSemibold);
     caption.alignment = NSTextAlignmentCenter;
@@ -300,7 +270,6 @@ void CWUpdateLight(NSPoint screenPoint) {
 
 void cw_highlight(int64_t index, const uint8_t *text, size_t len) {
     pill.stringValue = CWString(text, len);
-    center.needsLayout = YES;
     highlight(center, index < 0);
     for (NSUInteger i = 0; i < buttons.count; i++) highlight(buttons[i], (int64_t)i == index);
 }
@@ -341,8 +310,18 @@ void cw_line(double offset, const uint8_t *bytes, size_t len, bool selected) {
 }
 
 void cw_show(void) {
-    if (!CWTesting) [CWOverlay orderFrontRegardless];
-    [CWOverlay displayIfNeeded];
+    // A canceled wheel or a subsequent press must ignore a late sample.
+    __weak CWPane *request = center;
+    CWChooseAppearance(^(NSAppearance *appearance) {
+        if (!center || request != center || CWOverlay.visible) return;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        CWOverlay.appearance = appearance;
+        for (CWPane *pane in deck.subviews) [pane useAppearance:appearance opacity:strength];
+        [CATransaction commit];
+        if (!CWTesting) [CWOverlay orderFrontRegardless];
+        [CWOverlay displayIfNeeded];
+    });
 }
 
 void cw_hide(void) {
@@ -379,6 +358,7 @@ NSView *CWGlassSample(NSInteger value, NSColor *color) {
         [canvas.layer addSublayer:stripe];
     }
     CWPane *pane = [[CWPane alloc] initWithFrame:NSMakeRect(74, 15, 132, 46) radius:23 opacity:value];
+    [pane useAppearance:NSApp.effectiveAppearance opacity:value];
     pane.selection.strokeColor = color.CGColor;
     pane.selection.hidden = NO;
     label(pane, NSMakeRect(3, 14, 126, 18), @"Plain text", 13, NSFontWeightSemibold).alignment = NSTextAlignmentCenter;
@@ -406,10 +386,14 @@ bool CWCheckSurfaces(NSInteger value) {
     for (CWPane *pane in deck.subviews) {
         if (!checkOptics(pane, value) || pane.highlight.superlayer != pane.body.layer ||
             pane.selection.superlayer != pane.body.layer || pane.ink.subviews.count == 0 ||
-            !pane.frost.contents || ![pane.ink.layer.compositingFilter isEqual:@"differenceBlendMode"] ||
+            pane.ink.layer.compositingFilter || ![pane.foreground isEqual:center.foreground] ||
+            pane.appearance != center.appearance ||
             !NSEqualSizes(pane.bounds.size, pane.body.bounds.size)) return false;
-        if (pane.desaturate.contents != pane.frost.contents || pane.burn.contents != pane.frost.contents ||
-            pane.dodge.mask.contents != pane.frost.contents) return false;
+        for (NSView *child in pane.ink.subviews) {
+            NSColor *color = [child isKindOfClass:NSTextField.class] ? ((NSTextField *)child).textColor
+                                                                  : ((NSImageView *)child).contentTintColor;
+            if (![color isEqual:center.foreground]) return false;
+        }
         if (@available(macOS 26.0, *)) {
             if (![pane.material isKindOfClass:NSGlassEffectView.class]) return false;
             NSGlassEffectView *glass = (NSGlassEffectView *)pane.material;

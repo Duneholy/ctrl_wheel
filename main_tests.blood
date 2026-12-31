@@ -28,3 +28,18 @@ test "clicks, cancellation and V release never double paste" {
     p = .Original
     assert step(mut p, .Release, 700, 300, true, false) == .Paste
 }
+
+test "first launch requests missing permissions in order and retries the shortcut" {
+    let access = MacAccess {}
+    assert permission_step(access) == 21
+    access.accessible = true
+    assert permission_step(access) == 22
+    access.input = true
+    assert permission_step(access) == 24
+    access.hooked = true
+    assert permission_step(access) == 25
+    access.themeAnswered = true
+    assert permission_step(access) == 0
+    access.accessible = false
+    assert permission_step(access) == 21
+}

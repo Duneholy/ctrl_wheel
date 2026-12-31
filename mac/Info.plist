@@ -9,8 +9,8 @@
     <key>CFBundleIconFile</key><string>CtrlWheel.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleShortVersionString</key><string>1.5.0</string>
-    <key>CFBundleVersion</key><string>1.5.3</string>
+    <key>CFBundleShortVersionString</key><string>1.6.0</string>
+    <key>CFBundleVersion</key><string>1.6.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
@@ -19,6 +19,8 @@
     <string>CtrlWheel detects Command+V while you hold it to display the paste wheel.</string>
     <key>NSAccessibilityUsageDescription</key>
     <string>CtrlWheel sends the selected paste to the active application.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>CtrlWheel can use a tiny image of the active window to match its light or dark theme. Nothing is saved or sent.</string>
     <key>NSPasteboardUsageDescription</key>
     <string>CtrlWheel formats copied text and keeps up to ten recent copies in memory.</string>
 </dict>

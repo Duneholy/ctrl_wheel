@@ -32,8 +32,10 @@ priv fn build_menu(p: Settings, hooked: bool, startup: bool) needs { Desktop } {
         Desktop.item(PERMISSIONS, 20, "Launch at startup: $status", false)
         Desktop.item(PERMISSIONS, 21, "Device management & data access", false)
         Desktop.item(PERMISSIONS, 22, "Input Monitoring", false)
-        Desktop.item(PERMISSIONS, 23, "Request macOS prompts once", false)
+        Desktop.item(PERMISSIONS, 23, "Set up permissions…", false)
         Desktop.item(PERMISSIONS, 24, "Retry keyboard hook", false)
+        Desktop.item(PERMISSIONS, 25, "Match active window…", false)
+        Desktop.item(PERMISSIONS, 26, "Screen Recording settings", false)
     }
     if !std.os.linux() { Desktop.item(0, 0, "", false) }
     Desktop.item(0, 30, "Quit CtrlWheel", false)
@@ -77,6 +79,8 @@ priv fn update(mut p: Settings, tag: u64, value: u64) -> bool needs { Desktop } 
                 22 => if std.os.target() == .MacOs { Desktop.open_settings("${PRIVACY}Privacy_ListenEvent") }
                 23 => if std.os.target() == .MacOs { Desktop.prompt() }
                 24 => if std.os.target() == .MacOs { Desktop.retry() }
+                25 => if std.os.target() == .MacOs { Desktop.theme_prompt() }
+                26 => if std.os.target() == .MacOs { Desktop.open_settings("${PRIVACY}Privacy_ScreenCapture") }
                 30 => Desktop.quit()
                 _ => {}
             }
@@ -108,4 +112,23 @@ pub fn action(handle: u64, tag: u64, value: u64) {
 @export("cw_hint_dismissed")
 pub fn hint_dismissed(handle: u64) -> bool {
     std.hot.try_with_box<App, bool>(handle, { app => app.prefs.permissionHintDismissed }) ?? true
+}
+
+@repr(C) @derive(Copy)
+pub struct MacAccess {
+    accessible: bool = false
+    input: bool = false
+    hooked: bool = false
+    themeAnswered: bool = false
+}
+
+// Request one permission at a time. Theme matching is optional and never
+// prevents the shortcut from working once the event tap is available.
+@export("cw_permission_step")
+pub fn permission_step(access: MacAccess) -> u64 {
+    if !access.accessible { return 21 }
+    if !access.input { return 22 }
+    if !access.hooked { return 24 }
+    if !access.themeAnswered { return 25 }
+    0
 }

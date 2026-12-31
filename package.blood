@@ -1,7 +1,7 @@
 Package {
     name: "ctrlwheel"
     entry: "ctrlwheel.main"
-    version: "1.5.0"
+    version: "1.6.0"
     toolchain: "0.0.26"
     windows: Windows {
         icon: "windows/CtrlWheel.ico"
@@ -22,9 +22,9 @@ Package {
             libs: ["ctrlwheel_gtk", "gtk-3", "gdk-3", "gdk_pixbuf-2.0", "glib-2.0", "gobject-2.0", "pango-1.0", "pangocairo-1.0", "cairo", "X11", "Xtst"]
         }
         macos: Link {
-            c_sources: ["mac/AppKit.m", "mac/Pasteboard.m", "mac/Wheel.m"]
+            c_sources: ["mac/AppKit.m", "mac/Pasteboard.m", "mac/Wheel.m", "mac/Theme.m"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "QuartzCore", "CoreGraphics", "ApplicationServices", "Carbon", "ServiceManagement", "CoreServices"]
+            frameworks: ["AppKit", "QuartzCore", "CoreGraphics", "ApplicationServices", "Carbon", "ServiceManagement", "CoreServices", "ScreenCaptureKit"]
         }
     }
     deps: [Dep { name: "csv", source: .Blood }, Dep { name: "regex", source: .Blood }]
