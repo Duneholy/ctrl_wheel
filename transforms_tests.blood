@@ -1,0 +1,39 @@
+namespace ctrlwheel
+
+test "old settings support partial records and clamp extremes" {
+    let s = settings_from(r##"{"holdMs":100,"table":false,"opacity":101,"accent":"#ff0022"}"##)
+    assert s.holdMs == 150 && !s.table && s.recent
+    assert s.opacity == 100 && s.accent == "FF0022"
+    let copy = settings_from(std.json.encode(s))
+    assert !copy.table && copy.holdMs == 150 && copy.accent == s.accent
+    assert settings_from("broken").on
+    assert color("#f0123g") == "314B8E"
+}
+
+test "history deduplicates, normalizes and keeps the last ten" {
+    let history: Vec<str> = []
+    for i in 0..12 { remember(mut history, "$i") }
+    remember(mut history, "4")
+    remember(mut history, "   ")
+    assert history.len() == 10 && history[0] == "4" && history[1] == "11"
+    remember(mut history, "й\r\n☃\r🐈")
+    assert history[0] == "й\n☃\n🐈"
+    assert prefix("т🐈x", 2) == "т🐈"
+}
+
+test "list keeps unmarked text and removes only leading markers" {
+    let r = rules()?
+    let lines: Vec<str> = ["A. Раз", "  15) два", "• три", "", "  --four", "-4", "● пять"]
+    assert as_list(lines, r.marker) == "• Раз\n• два\n• три\n• --four\n• -4\n• пять"
+}
+
+test "tables accept TSV, quoted CSV, Markdown, and aligned columns" {
+    let r = rules()?
+    let expect = "Имя\tQty\nA\t2"
+    assert as_table(["Имя \tQty", " A\t 2"], r.columns) == .Some(expect.clone())
+    assert as_table(["Имя   Qty", "A  2"], r.columns) == .Some(expect.clone())
+    assert as_table(["| Имя | Qty |", "|:---|---:|", "|A|2|"], r.columns) == .Some(expect)
+    assert as_table(["x,y", "\"a,b\",2"], r.columns) == .Some("x\ty\na,b\t2")
+    assert as_table(["x,y", "a,b,c"], r.columns).is_none()
+    assert as_table(["no", "table"], r.columns).is_none()
+}

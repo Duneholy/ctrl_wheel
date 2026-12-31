@@ -5,25 +5,20 @@ from __future__ import annotations
 import json
 import math
 import re
-import sys
 from pathlib import Path
 
 CAP = 10
-DISK_ALPHA = 26  # 90% transparent
 
 
 def settings_dir() -> Path:
-    if sys.platform == "darwin":
-        path = Path.home() / "Library" / "Application Support" / "CtrlWheel"
-    else:
-        path = Path.home() / ".config" / "CtrlWheel"
+    path = Path.home() / ".config" / "CtrlWheel"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def load_settings() -> dict:
     path = settings_dir() / "settings.json"
-    minimum_opacity = 1 if sys.platform == "darwin" else 10
+    minimum_opacity = 10
     data = {
         "on": True,
         "holdMs": 300,

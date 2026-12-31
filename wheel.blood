@@ -1,0 +1,151 @@
+namespace ctrlwheel
+
+@derive(Copy, Eq)
+priv enum Kind { Table, Plain, List, Recent }
+
+priv fn label(kind: Kind) -> str {
+    match kind {
+        .Table => "As a table"
+        .Plain => "Plain text"
+        .List => "As a list"
+        .Recent => "Recent"
+    }
+}
+
+priv fn symbol(kind: Kind) -> str {
+    match kind {
+        .Table => "tablecells"
+        .Plain => "textformat"
+        .List => "list.bullet"
+        .Recent => "clock.arrow.circlepath"
+    }
+}
+
+priv struct Section {
+    kind: Kind
+    text: str
+    meta: str
+    preview: Vec<str>
+}
+
+priv fn section(kind: Kind, move text: str) -> Section {
+    let lines = normalized(text).lines()
+    let count = lines.len()
+    let meta = match kind {
+        .Table => {
+            let cols = lines[0].split("\t").len()
+            "$count rows × $cols columns"
+        }
+        .List => if count == 1 { "1 item" } else { "$count items" }
+        .Plain => "${text.char_count()} characters, no formatting"
+        .Recent => ""
+    }
+    let limit: u64 = if kind == .Table { 6 } else { 8 }
+    let preview: Vec<str> = []
+    for i in 0..std.num.min(count, limit) {
+        preview.push(prefix(lines[i], 150).replace("\t", "    "))
+    }
+    Section { kind, text, meta, preview }
+}
+
+priv fn sections(text: str, prefs: Settings, history: Vec<str>, r: Rules) -> Vec<Section> {
+    let items: Vec<Section> = []
+    if !text.trim_view().is_empty() {
+        let lines = normalized(text).lines().filter { line => !line.trim_view().is_empty() }
+        if prefs.table {
+            if as_table(lines, r.columns) is .Some(table) {
+                items.push(section(.Table, move table))
+            }
+        }
+        if prefs.plain { items.push(section(.Plain, text.clone())) }
+        if prefs.list {
+            let list = as_list(lines, r.marker)
+            if !list.is_empty() { items.push(section(.List, move list)) }
+        }
+    }
+    if prefs.recent && !history.is_empty() {
+        let preview = history.map { entry => std.text.join(prefix(entry, 120).split_whitespace(), " ") }
+        let count = history.len()
+        let meta = if count == 1 { "Recent copy" } else { "$count recent copies" }
+        items.push(Section { kind: .Recent, text: "", meta, preview })
+    }
+    items
+}
+
+// Coordinates use AppKit screen points, with positive y upwards on every display.
+@repr(C) @derive(Copy)
+priv struct Point { x: f64, y: f64 }
+
+@repr(C) @derive(Copy)
+priv struct Rect { x: f64, y: f64, width: f64, height: f64 }
+
+priv fn orbit(i: u64, count: u64) -> Point {
+    let angle = 2.0 * std.f64.PI * i.to_f64() / count.to_f64()
+    let (sin, cos) = std.f64.sin_cos(angle)
+    Point { x: 92.0 * sin, y: 92.0 * cos }
+}
+
+priv fn card_height(item: Section) -> f64 {
+    let n = item.preview.len().to_f64()
+    if item.kind == .Recent { 36.0 + n * 22.0 } else { 52.0 + n * 18.0 }
+}
+
+@derive(Copy, Eq)
+priv struct Aim {
+    index: Option<u64> = .None
+    row: u64 = 0
+}
+
+priv struct Wheel {
+    items: Vec<Section>
+    center: Point
+    above: bool
+    gap: f64
+    aim: Aim = Aim {}
+}
+
+priv fn layout(move items: Vec<Section>, cursor: Point, screen: Rect) -> Wheel {
+    let top = 50.0
+    let bottom = 50.0
+    let panel = 28.0
+    for i in 0..items.len() {
+        let p = orbit(i, items.len())
+        top = std.f64.max(top, p.y + 50.0)
+        bottom = std.f64.max(bottom, 50.0 - p.y)
+        panel = std.f64.max(panel, card_height(items[i]))
+    }
+    let below = cursor.y - screen.y
+    let above = below < bottom + 16.0 + panel && below < screen.height / 2.0
+    let gap = if above { top + 12.0 } else { bottom + 12.0 }
+    if above { top += panel + 16.0 } else { bottom += panel + 16.0 }
+    let x = std.f64.clamp(cursor.x, screen.x + 178.0, screen.x + std.f64.max(178.0, screen.width - 178.0))
+    let y = std.f64.clamp(cursor.y, screen.y + bottom, screen.y + std.f64.max(bottom, screen.height - top))
+    Wheel { items, center: Point { x, y }, above, gap }
+}
+
+priv fn panel_top(w: Wheel, height: f64) -> f64 {
+    if w.above { w.gap + height } else { -w.gap }
+}
+
+priv fn hit(w: Wheel, point: Point) -> Option<Aim> {
+    let x = point.x - w.center.x
+    let y = point.y - w.center.y
+    if x*x + y*y <= 42.0*42.0 { return .Some(Aim {}) }
+    for i in 0..w.items.len() {
+        let p = orbit(i, w.items.len())
+        let dx = x - p.x
+        let dy = y - p.y
+        if dx*dx + dy*dy <= 46.0*46.0 {
+            return .Some(Aim { index: .Some(i), row: if w.aim.index == .Some(i) { w.aim.row } else { 0 } })
+        }
+    }
+    let i = w.aim.index?
+    let item = w.items[i]
+    let height = card_height(item)
+    let offset = panel_top(w, height) - y
+    if x < -170.0 || x > 170.0 || offset < 0.0 || offset > height { return .None }
+    if item.kind == .Recent && offset >= 28.0 && offset < height - 8.0 {
+        return .Some(Aim { index: .Some(i), row: ((offset - 28.0) / 22.0).to_u64() })
+    }
+    .Some(w.aim)
+}

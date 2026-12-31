@@ -1,0 +1,322 @@
+#import "Bridge.h"
+#import <ServiceManagement/ServiceManagement.h>
+#import <ApplicationServices/ApplicationServices.h>
+
+bool CWTesting;
+static uint64_t session;
+static NSStatusItem *tray;
+static CFMachPortRef tap;
+static NSTimer *timer;
+static BOOL tracking;
+static BOOL inDialog;
+static CGEventType swallowUp;
+
+@interface CtrlWheel : NSObject <NSApplicationDelegate, NSMenuDelegate>
+@property NSTextField *readout;
+- (void)selectItem:(NSMenuItem *)sender;
+@end
+
+// Items added manually in System Settings are stored in the user's login list.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+int isManualLoginItem(void) {
+    LSSharedFileListRef list = LSSharedFileListCreate(NULL, kLSSharedFileListSessionLoginItems, NULL);
+    if (!list) return 0;
+    NSArray *items = CFBridgingRelease(LSSharedFileListCopySnapshot(list, NULL));
+    CFRelease(list);
+    NSURL *bundle = NSBundle.mainBundle.bundleURL.URLByResolvingSymlinksInPath;
+    for (id entry in items) {
+        NSURL *url = CFBridgingRelease(LSSharedFileListItemCopyResolvedURL(
+            (__bridge LSSharedFileListItemRef)entry,
+            kLSSharedFileListNoUserInteraction | kLSSharedFileListDoNotMountVolumes, NULL));
+        if ([url.URLByResolvingSymlinksInPath.path isEqualToString:bundle.path]) return 1;
+    }
+    return 0;
+}
+#pragma clang diagnostic pop
+
+static bool deliver(CWEvent event) {
+    NSPoint p = tracking ? NSEvent.mouseLocation : NSZeroPoint;
+    uint64_t now = (uint64_t)(NSProcessInfo.processInfo.systemUptime * 1000);
+    return cw_event(session, event, now, p.x, p.y);
+}
+
+void cw_tracking(bool active) {
+    tracking = active;
+    if (CWTesting) return;
+    [timer invalidate];
+    timer = [NSTimer timerWithTimeInterval:active ? 1.0/60 : 0.15 repeats:YES block:^(__unused NSTimer *t) {
+        if (inDialog) return;
+        if (IsSecureEventInputEnabled()) {
+            if (tracking) deliver(CWReset);
+            return;
+        }
+        deliver(CWTick);
+    }];
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+}
+
+static CGEventRef filter(__unused CGEventTapProxy proxy, CGEventType type, CGEventRef event, __unused void *ctx) {
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        swallowUp = 0;
+        deliver(CWReset);
+        CGEventTapEnable(tap, true);
+        return event;
+    }
+    if (CGEventGetIntegerValueField(event, kCGEventSourceUserData) == CWPasteMark) return event;
+    if (swallowUp && type == swallowUp) { swallowUp = 0; return NULL; }
+    if (inDialog || (!CWTesting && IsSecureEventInputEnabled())) return event;
+    if (type == kCGEventKeyDown || type == kCGEventKeyUp) {
+        int64_t key = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+        if (key == kVK_Escape && type == kCGEventKeyDown && tracking)
+            return deliver(CWEscape) ? NULL : event;
+        if (key != kVK_ANSI_V) return event;
+        if (type == kCGEventKeyUp) return tracking && deliver(CWRelease) ? NULL : event;
+        if (CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat))
+            return tracking && deliver(CWRepeat) ? NULL : event;
+        CGEventFlags mods = kCGEventFlagMaskCommand | kCGEventFlagMaskControl |
+                            kCGEventFlagMaskShift | kCGEventFlagMaskAlternate;
+        if ((CGEventGetFlags(event) & mods) != kCGEventFlagMaskCommand) return event;
+        return deliver(CWPress) ? NULL : event;
+    }
+    if (tracking && (type == kCGEventLeftMouseDown || type == kCGEventRightMouseDown ||
+                     type == kCGEventOtherMouseDown)) {
+        if (deliver(type == kCGEventLeftMouseDown ? CWClick : CWOtherClick)) {
+            swallowUp = type == kCGEventLeftMouseDown ? kCGEventLeftMouseUp :
+                type == kCGEventRightMouseDown ? kCGEventRightMouseUp : kCGEventOtherMouseUp;
+            return NULL;
+        }
+    }
+    return event;
+}
+
+static void installTap(void) {
+    if (tap && CFMachPortIsValid(tap)) {
+        if (!CGEventTapIsEnabled(tap)) CGEventTapEnable(tap, true);
+        return;
+    }
+    if (tap) { CFRelease(tap); tap = NULL; deliver(CWReset); }
+    if (!AXIsProcessTrusted() || !CGPreflightListenEventAccess()) return;
+    CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) |
+        CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventLeftMouseUp) |
+        CGEventMaskBit(kCGEventRightMouseDown) | CGEventMaskBit(kCGEventRightMouseUp) |
+        CGEventMaskBit(kCGEventOtherMouseDown) | CGEventMaskBit(kCGEventOtherMouseUp);
+    tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, mask, filter, NULL);
+    if (!tap) return;
+    CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(NULL, tap, 0);
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+    CFRelease(source);
+    CGEventTapEnable(tap, true);
+    if (cw_hint_dismissed(session)) cw_action(session, 32, 0);
+}
+
+void cw_retry(void) { dispatch_async(dispatch_get_main_queue(), ^{ installTap(); }); }
+void cw_quit(void) { dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; }); }
+void cw_prompt(void) {
+    if (!AXIsProcessTrusted()) {
+        NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+        AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+    }
+    if (!CGPreflightListenEventAccess()) CGRequestListenEventAccess();
+}
+
+void cw_open_settings(const uint8_t *bytes, size_t length) {
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:CWString(bytes, length)]];
+}
+
+void cw_save(const uint8_t *bytes, size_t length) {
+    if (CWTesting) return;
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/CtrlWheel"];
+    NSError *error = nil;
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&error];
+    NSString *file = [dir stringByAppendingPathComponent:@"settings.json"];
+    if (error || ![[NSData dataWithBytes:bytes length:length] writeToFile:file options:NSDataWritingAtomic error:&error])
+        NSLog(@"Failed to save CtrlWheel preferences: %@", error.localizedDescription);
+}
+
+void cw_item(uint64_t parent, uint64_t tag, const uint8_t *bytes, size_t length, bool checked) {
+    NSMenu *root = tray.menu;
+    NSMenu *menu = parent ? [root itemWithTag:parent].submenu : root;
+    if (!length) { [menu addItem:NSMenuItem.separatorItem]; return; }
+    NSString *title = CWString(bytes, length);
+    BOOL group = tag >= 2 && tag <= 4;
+    NSMenuItem *item = [menu addItemWithTitle:title action:tag && !group ? @selector(selectItem:) : NULL keyEquivalent:@""];
+    item.tag = tag;
+    item.enabled = tag != 0;
+    item.target = NSApp.delegate;
+    item.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
+    if (group) {
+        item.submenu = [[NSMenu alloc] initWithTitle:title];
+        item.submenu.autoenablesItems = NO;
+    }
+}
+
+void cw_pick_color(const uint8_t *bytes, size_t len) {
+    NSColorPanel *picker = NSColorPanel.sharedColorPanel;
+    picker.mode = NSColorPanelModeWheel;
+    picker.showsAlpha = NO;
+    picker.color = CWColor(bytes, len);
+    picker.title = @"Section color";
+    NSButton *accept = [NSButton buttonWithTitle:@"Select" target:NSApp.delegate action:@selector(acceptColor:)];
+    accept.frame = NSMakeRect(0, 0, 200, 32);
+    accept.keyEquivalent = @"\r";
+    picker.accessoryView = accept;
+    [NSApp activate];
+    [picker makeKeyAndOrderFront:nil];
+}
+
+void cw_pick_opacity(uint64_t opacity) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        inDialog = YES;
+        CtrlWheel *controller = (CtrlWheel *)NSApp.delegate;
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"Section Transparency";
+        alert.informativeText = @"1% clear glass · 100% opaque frost";
+        NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 280, 62)];
+        NSSlider *slider = [NSSlider sliderWithValue:opacity minValue:1 maxValue:100 target:controller action:@selector(slide:)];
+        slider.frame = NSMakeRect(0, 0, 280, 26);
+        controller.readout = [NSTextField labelWithString:[NSString stringWithFormat:@"%llu%%", opacity]];
+        controller.readout.frame = NSMakeRect(0, 30, 280, 22);
+        [box addSubview:controller.readout];
+        [box addSubview:slider];
+        alert.accessoryView = box;
+        [alert addButtonWithTitle:@"OK"];
+        [alert addButtonWithTitle:@"Cancel"];
+        [NSApp activate];
+        if ([alert runModal] == NSAlertFirstButtonReturn) cw_action(session, 17, slider.integerValue);
+        controller.readout = nil;
+        inDialog = NO;
+    });
+}
+
+static BOOL setupTray(void) {
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSURL *file = [bundle URLForResource:@"ctrlwheel-tray" withExtension:@"png"];
+    NSImage *image = file ? [[NSImage alloc] initWithContentsOfURL:file] : nil;
+    if (!image.valid) return NO;
+    image.size = NSMakeSize(18, 18);
+    image.template = YES;
+    tray = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
+    tray.button.image = image;
+    tray.button.toolTip = @"CtrlWheel";
+    tray.menu = [[NSMenu alloc] initWithTitle:@"CtrlWheel"];
+    tray.menu.autoenablesItems = NO;
+    tray.menu.delegate = (CtrlWheel *)NSApp.delegate;
+    return tray.button.image.isTemplate;
+}
+
+@implementation CtrlWheel
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    [menu removeAllItems];
+    BOOL startup = !CWTesting && (SMAppService.mainAppService.status == SMAppServiceStatusEnabled || isManualLoginItem());
+    CWMenuStatus status = { .hooked = tap && CGEventTapIsEnabled(tap), .startup = startup };
+    cw_menu(session, &status);
+}
+- (void)selectItem:(NSMenuItem *)sender { cw_action(session, sender.tag, 0); }
+- (void)slide:(NSSlider *)slider {
+    self.readout.stringValue = [NSString stringWithFormat:@"%ld%%", (long)slider.integerValue];
+}
+- (void)acceptColor:(id)sender {
+    NSColorPanel *panel = NSColorPanel.sharedColorPanel;
+    NSColor *color = [panel.color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (color) {
+        NSInteger rgb = (lround(color.redComponent * 255) << 16) | (lround(color.greenComponent * 255) << 8)
+                      | lround(color.blueComponent * 255);
+        cw_action(session, 16, rgb);
+    }
+    [panel orderOut:nil];
+}
+- (void)applicationDidFinishLaunching:(NSNotification *)note {
+    if (CWTesting) return;
+    if (!setupTray()) { NSLog(@"CtrlWheel tray image unavailable"); [NSApp terminate:nil]; return; }
+    cw_tracking(false);
+    installTap();
+    [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(__unused NSTimer *t) { installTap(); }];
+    if (!tap && !cw_hint_dismissed(session)) {
+        inDialog = YES;
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"CtrlWheel needs access to Command+V";
+        alert.informativeText = @"In Privacy & Security, enable CtrlWheel under Device management & data access (Accessibility) and Input Monitoring. You can reopen both from the Permissions menu.";
+        [alert addButtonWithTitle:@"Open Settings"];
+        [alert addButtonWithTitle:@"Later"];
+        [NSApp activate];
+        if ([alert runModal] == NSAlertFirstButtonReturn) cw_action(session, AXIsProcessTrusted() ? 22 : 21, 0);
+        if (!tap) cw_action(session, 31, 0);
+        inDialog = NO;
+    }
+}
+- (void)applicationWillTerminate:(NSNotification *)note { CWRestoreClipboard(); }
+@end
+
+// Exercise the real AppKit views and Blood callbacks without a global tap or the general pasteboard.
+static uint8_t smokeTest(CtrlWheel *controller) {
+    if (!setupTray() || ![NSBundle.mainBundle URLForResource:@"CtrlWheel" withExtension:@"icns"]) return 2;
+    [controller menuNeedsUpdate:tray.menu];
+    if ([tray.menu itemWithTag:3].submenu.numberOfItems != 4) return 3;
+    NSBitmapImageRep *logo = [NSBitmapImageRep imageRepWithData:tray.button.image.TIFFRepresentation];
+    if (!logo || [logo colorAtX:0 y:0].alphaComponent > 0.1 ||
+        [logo colorAtX:logo.pixelsWide / 2 y:logo.pixelsHigh * 3 / 10].alphaComponent < 0.9) return 10;
+    CWBoard = NSPasteboard.pasteboardWithUniqueName;
+    NSString *original = @"Имя,Qty\nA,2";
+    [CWBoard setString:original forType:NSPasteboardTypeString];
+    [CWBoard setString:@"<b>test</b>" forType:NSPasteboardTypeHTML];
+    NSRect screen = NSScreen.mainScreen.visibleFrame;
+    double x = NSMidX(screen), y = NSMidY(screen);
+    cw_event(session, CWTick, 0, x, y);
+    if (!cw_event(session, CWPress, 1, x, y)) return 4;
+    cw_event(session, CWTick, 306, x, y);
+    if (CWOverlay.contentView.subviews.count != 6) return 5;
+    cw_event(session, CWTick, 325, x, y + 92);
+    cw_event(session, CWClick, 350, x, y + 92);
+    cw_event(session, CWRelease, 355, x, y);
+    if (CWTestPastes != 1 || ![[CWBoard stringForType:NSPasteboardTypeString] isEqual:@"Имя\tQty\nA\t2"]) return 6;
+    CWRestoreClipboard();
+    if (![[CWBoard stringForType:NSPasteboardTypeHTML] isEqual:@"<b>test</b>"]) return 7;
+    cw_event(session, CWPress, 400, x, y);
+    cw_event(session, CWTick, 710, x, y);
+    cw_event(session, CWRelease, 735, x, y - 92);
+    if (![[CWBoard stringForType:NSPasteboardTypeString] isEqual:@"• Имя,Qty\n• A,2"]) return 8;
+    [CWBoard clearContents];
+    [CWBoard setString:@"newer" forType:NSPasteboardTypeString];
+    CWRestoreClipboard();
+    if (![[CWBoard stringForType:NSPasteboardTypeString] isEqual:@"newer"]) return 9;
+    CGEventRef key = CGEventCreateKeyboardEvent(NULL, kVK_ANSI_V, true);
+    if (!key) return 11;
+    CGEventSetFlags(key, kCGEventFlagMaskCommand | kCGEventFlagMaskShift);
+    BOOL modified = filter(NULL, kCGEventKeyDown, key, NULL) == key;
+    CGEventSetFlags(key, kCGEventFlagMaskCommand);
+    BOOL suppressed = !filter(NULL, kCGEventKeyDown, key, NULL) && !filter(NULL, kCGEventKeyUp, key, NULL);
+    CGEventSetIntegerValueField(key, kCGEventSourceUserData, CWPasteMark);
+    BOOL own = filter(NULL, kCGEventKeyDown, key, NULL) == key;
+    CFRelease(key);
+    if (!modified || !suppressed || !own || CWTestPastes != 3) return 12;
+    cw_action(session, 1, 0);
+    if (cw_event(session, CWPress, 800, x, y)) return 13;
+    puts("CtrlWheel smoke test passed");
+    return 0;
+}
+
+uint8_t cw_run(uint64_t handle, bool smoke) {
+    @autoreleasepool {
+        session = handle;
+        CWTesting = smoke;
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        __attribute__((objc_precise_lifetime)) CtrlWheel *controller = [CtrlWheel new];
+        NSApp.delegate = controller;
+        if (smoke) {
+            [NSApp finishLaunching];
+            uint8_t result = smokeTest(controller);
+            [CWBoard releaseGlobally];
+            if (tray) [NSStatusBar.systemStatusBar removeStatusItem:tray];
+            return result;
+        }
+        NSString *identifier = NSBundle.mainBundle.bundleIdentifier;
+        if (!identifier) { fputs("Run the packaged CtrlWheel.app\n", stderr); return 1; }
+        if ([NSRunningApplication runningApplicationsWithBundleIdentifier:identifier].count > 1) return 0;
+        CWBoard = NSPasteboard.generalPasteboard;
+        [NSApp run];
+        NSApp.delegate = nil;
+        return 0;
+    }
+}

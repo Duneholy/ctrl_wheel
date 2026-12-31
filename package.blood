@@ -1,0 +1,15 @@
+Package {
+    name: "ctrlwheel"
+    entry: "ctrlwheel.main"
+    version: "1.4.0"
+    toolchain: "0.0.26"
+    ffi: Ffi {
+        symbols: ["cw_*"]
+        macos: Link {
+            c_sources: ["mac/AppKit.m", "mac/Pasteboard.m", "mac/Wheel.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AppKit", "QuartzCore", "CoreGraphics", "ApplicationServices", "Carbon", "ServiceManagement", "CoreServices"]
+        }
+    }
+    deps: [Dep { name: "csv", source: .Blood }, Dep { name: "regex", source: .Blood }]
+}

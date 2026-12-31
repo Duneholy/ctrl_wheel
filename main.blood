@@ -1,0 +1,162 @@
+namespace ctrlwheel
+
+// AppKit calls back on its main thread. The handle owns the entire session, including
+// clipboard history. Never send text through a settings file, menu action or log.
+priv struct App {
+    prefs: Settings
+    rules: Rules
+    history: Vec<str> = []
+    phase: Phase = .Idle
+    wheel: Wheel = Wheel { items: [], center: Point { x: 0.0, y: 0.0 }, above: false, gap: 0.0 }
+}
+
+priv extern service Mac {
+    fn run(handle: u64, smoke: bool) -> u8 = "cw_run"
+    fn save(json: [u8]) = "cw_save"
+    fn clipboard_changed() -> bool = "cw_clipboard_changed"
+    fn read_clipboard(mut buffer: [u8]) -> u64 = "cw_read_clipboard"
+    fn paste(original: bool, text: [u8]) = "cw_paste"
+    fn screen() -> Rect = "cw_screen"
+    fn tracking(active: bool) = "cw_tracking"
+    fn begin(x: f64, y: f64, accent: [u8], opacity: u64) = "cw_begin"
+    fn button(x: f64, y: f64, title: [u8], icon: [u8]) = "cw_button"
+    fn highlight(index: i64, pill: [u8]) = "cw_highlight"
+    fn card(top: f64, height: f64, title: [u8], meta: [u8]) = "cw_card"
+    fn line(offset: f64, line: [u8], selected: bool) = "cw_line"
+    fn show() = "cw_show"
+    fn hide() = "cw_hide"
+    fn item(parent: u64, tag: u64, title: [u8], checked: bool) = "cw_item"
+    fn pick_color(accent: [u8]) = "cw_pick_color"
+    fn pick_opacity(opacity: u64) = "cw_pick_opacity"
+    fn open_settings(url: [u8]) = "cw_open_settings"
+    fn prompt() = "cw_prompt"
+    fn retry() = "cw_retry"
+    fn quit() = "cw_quit"
+}
+
+pub fn main() -> u8 fails { regex.Refused } {
+    provide { std.sys.Host, Mac } {
+        let smoke = std.os.args().contains("--smoke-test")
+        let home = std.sys.Env.var("HOME") ?? ""
+        let path = "$home/Library/Application Support/CtrlWheel/settings.json"
+        let prefs = if smoke { Settings {} } else { settings_from(std.sys.Fs.read(path) ?? []) }
+        let app = App { prefs, rules: rules()? }
+        let .Ok(handle) = std.hot.try_box_new(move app) else { return 1 }
+        let status = Mac.run(handle, smoke)
+        let _ = std.hot.try_box_drop<App>(handle)
+        status
+    }
+}
+
+priv fn clipboard() -> str needs { Mac } {
+    let buf: Vec<u8> = []
+    let size = Mac.read_clipboard(mut buf)
+    if size == 0 { return "" }
+    buf = Vec.filled(size, 0)
+    if Mac.read_clipboard(mut buf) != size { return "" }
+    std.text.from_utf8(buf) ?? ""
+}
+
+priv fn draw_preview(w: Wheel) needs { Mac } {
+    let .Some(i) = w.aim.index else {
+        Mac.highlight(-1, "Paste")
+        Mac.card(panel_top(w, 28.0), 28.0, "Click a section or release V to paste · Esc cancels", "")
+        return
+    }
+    let item = w.items[i]
+    let recent = item.kind == .Recent
+    let row = w.aim.row + 1
+    let count = item.preview.len()
+    let pill = if recent { "$row / $count" } else { label(item.kind) }
+    Mac.highlight(i.to_i64(), pill)
+    let height = card_height(item)
+    let title = if recent { "" } else { label(item.kind) }
+    Mac.card(panel_top(w, height), height, title, item.meta)
+    for n in 0..count {
+        let line = item.preview[n]
+        if recent {
+            let number = n + 1
+            Mac.line(39.0 + 22.0 * n.to_f64(), "$number   $line", n == w.aim.row)
+        } else {
+            Mac.line(44.0 + 18.0 * n.to_f64(), line, false)
+        }
+    }
+}
+
+priv fn show_wheel(mut app: App, point: Point) needs { Mac } {
+    let text = clipboard()
+    if app.prefs.recent { remember(mut app.history, text) }
+    let items = sections(text, app.prefs, app.history, app.rules)
+    if items.is_empty() {
+        app.phase = .Original
+        return
+    }
+    app.phase = .Visible
+    app.wheel = layout(move items, point, Mac.screen())
+    let w = app.wheel
+    Mac.begin(w.center.x, w.center.y, app.prefs.accent, app.prefs.opacity)
+    for i in 0..w.items.len() {
+        let p = orbit(i, w.items.len())
+        let kind = w.items[i].kind
+        Mac.button(p.x, p.y, label(kind), symbol(kind))
+    }
+    draw_preview(w)
+    Mac.show()
+}
+
+priv fn pick(app: App) needs { Mac } {
+    let aim = app.wheel.aim
+    let .Some(i) = aim.index else {
+        Mac.paste(true, "")
+        return
+    }
+    let item = app.wheel.items[i]
+    if item.kind == .Recent {
+        Mac.paste(false, app.history[aim.row])
+    } else {
+        Mac.paste(false, item.text)
+    }
+}
+
+priv fn dispatch(mut app: App, event: Event, now: u64, point: Point) -> bool needs { Mac } {
+    if event == .Tick && app.phase == .Idle {
+        if app.prefs.on && app.prefs.recent && Mac.clipboard_changed() {
+            remember(mut app.history, clipboard())
+        }
+        return false
+    }
+    let target = if app.phase == .Visible { hit(app.wheel, point) } else { Option<Aim>.None }
+    let previous = app.phase
+    let effect = step(mut app.phase, event, now, app.prefs.holdMs, app.prefs.on, target.is_some())
+    if (previous == .Idle) != (app.phase == .Idle) { Mac.tracking(app.phase != .Idle) }
+    if effect == .Track || effect == .Pick {
+        if target is .Some(aim) {
+            if aim != app.wheel.aim {
+                app.wheel.aim = aim
+                if effect == .Track { draw_preview(app.wheel) }
+            }
+        }
+    }
+    match effect {
+        .Show => show_wheel(mut app, point)
+        .Paste => Mac.paste(true, "")
+        .Pick | .Cancel => {
+            Mac.hide()
+            if effect == .Pick { pick(app) }
+            app.wheel.items.clear()
+            app.wheel.aim = Aim {}
+        }
+        _ => {}
+    }
+    effect != .Pass
+}
+
+@export("cw_event")
+pub fn input(handle: u64, event: Event, now: u64, x: f64, y: f64) -> bool {
+    let .Some(app) = std.hot.try_box_take<App>(handle) else { return false }
+    provide { Mac } {
+        let handled = dispatch(mut app, event, now, Point { x, y })
+        let _ = std.hot.try_box_put(handle, move app)
+        handled
+    }
+}

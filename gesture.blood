@@ -1,0 +1,49 @@
+namespace ctrlwheel
+
+// The event tap filters unrelated keys, extra modifiers and our own posted events.
+@repr(i32) @derive(Copy, Eq)
+pub enum Event { Press, Repeat, Release, Escape, Click, OtherClick, Tick, Reset }
+
+@derive(Copy, Eq)
+priv enum Phase { Idle, Waiting(u64), Visible, Original, Consumed }
+
+@derive(Copy, Eq)
+priv enum Effect { Pass, Suppress, Show, Track, Cancel, Paste, Pick }
+
+priv fn step(mut phase: Phase, event: Event, now: u64, delay: u64, enabled: bool, inside: bool) -> Effect {
+    match event {
+        .Press if enabled && phase == .Idle => {
+            phase = .Waiting(now + delay)
+            .Suppress
+        }
+        .Press | .Repeat if phase != .Idle => .Suppress
+        .Release if phase != .Idle => {
+            let previous = phase
+            phase = .Idle
+            match previous {
+                .Consumed => .Suppress
+                .Visible => .Pick
+                _ => .Paste
+            }
+        }
+        .Tick => {
+            if phase is .Waiting(deadline) {
+                if now >= deadline { return .Show }
+            }
+            if phase == .Visible { .Track } else { .Pass }
+        }
+        .Escape if phase == .Visible => {
+            phase = .Consumed
+            .Cancel
+        }
+        .Click | .OtherClick if phase == .Visible && inside => {
+            phase = .Consumed
+            if event == .Click { .Pick } else { .Cancel }
+        }
+        .Reset => {
+            phase = .Idle
+            .Cancel
+        }
+        _ => .Pass
+    }
+}

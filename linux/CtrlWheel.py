@@ -4,13 +4,9 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "shared"))
 
 import tkinter as tk
 from Xlib import X, XK, display
@@ -19,7 +15,7 @@ from Xlib.ext import xtest
 from logic import History, load_settings, save_settings, sections_for
 from ui_tk import Wheel, color_dialog, transparency_dialog
 
-MARK = 0xC711
+ROOT = Path(__file__).resolve().parents[1]
 V_KEYSYM = XK.string_to_keysym("v")
 
 
@@ -43,7 +39,6 @@ class App:
         self.root_win = self.display.screen().root
         self.v_code = self.display.keysym_to_keycode(V_KEYSYM)
         self.ctrl_code = self.display.keysym_to_keycode(XK.XK_Control_L)
-        self.ctrl_r = self.display.keysym_to_keycode(XK.XK_Control_R)
         self.esc = self.display.keysym_to_keycode(XK.XK_Escape)
         self._grab_v()
 
@@ -56,6 +51,7 @@ class App:
         self.sections: list[tuple[str, str, str]] = []
         self._last_clip = ""
         self._icon = None
+        self.original = False
         self.tk.after(30, self.pump)
         threading.Thread(target=self.tray, daemon=True).start()
 
@@ -71,8 +67,7 @@ class App:
             from PIL import Image
         except ImportError:
             return
-        icon_path = ROOT / "src" / "CtrlWheel" / "CtrlWheel.png"
-        image = Image.open(icon_path).convert("RGBA") if icon_path.exists() else Image.new("RGBA", (64, 64), (49, 75, 142, 255))
+        image = Image.open(ROOT / "assets" / "ctrlwheel.png").convert("RGBA")
 
         def menu():
             s = self.settings
@@ -116,20 +111,28 @@ class App:
             self.history.note(text)
 
     def send_ctrl_v(self) -> None:
-        for code, kind in (
-            (self.ctrl_code, X.KeyPress), (self.v_code, X.KeyPress),
-            (self.v_code, X.KeyRelease), (self.ctrl_code, X.KeyRelease),
-        ):
-            xtest.fake_input(self.display, kind, code)
-        self.display.sync()
+        # XTest events also trigger passive grabs. Release ours until the paste is delivered.
+        self.root_win.ungrab_key(self.v_code, X.AnyModifier)
+        try:
+            held = self.root_win.query_pointer().mask & X.ControlMask
+            if not held:
+                xtest.fake_input(self.display, X.KeyPress, self.ctrl_code)
+            xtest.fake_input(self.display, X.KeyPress, self.v_code)
+            xtest.fake_input(self.display, X.KeyRelease, self.v_code)
+            if not held:
+                xtest.fake_input(self.display, X.KeyRelease, self.ctrl_code)
+            self.display.sync()
+        finally:
+            self._grab_v()
 
     def deliver(self, text: str) -> None:
         previous = clip_get()
         clip_set(text)
         self.send_ctrl_v()
         time.sleep(0.15)
-        clip_set(previous)
-        self._last_clip = previous
+        if clip_get() == text:
+            clip_set(previous)
+            self._last_clip = previous
 
     def pointer(self) -> tuple[int, int]:
         p = self.root_win.query_pointer()
@@ -140,8 +143,7 @@ class App:
         text = clip_get()
         self.sections = sections_for(text, self.settings, self.history)
         if not self.sections:
-            self.pending = False
-            self.send_ctrl_v()
+            self.original = True
             return
         self.open = True
         self.pending = False
@@ -177,7 +179,7 @@ class App:
         code = ev.detail
         down = ev.type == X.KeyPress
         ctrl = ev.state & X.ControlMask
-        if self.pending and down and code == self.v_code:
+        if (self.pending or self.open) and down and code == self.v_code:
             self._allow(X.AsyncKeyboard, ev.time)
             return
         if not self.open and down and code == self.v_code and ctrl and self.settings.get("on", True):
@@ -187,6 +189,7 @@ class App:
             return
         if self.pending and not down and code == self.v_code:
             self.pending = False
+            self.original = False
             self._allow(X.AsyncKeyboard, ev.time)
             self.send_ctrl_v()
             return
@@ -207,7 +210,7 @@ class App:
 
     def pump(self) -> None:
         try:
-            if self.pending and not self.open and (time.monotonic() - self.down_at) * 1000 >= self.settings["holdMs"]:
+            if self.pending and not self.original and (time.monotonic() - self.down_at) * 1000 >= self.settings["holdMs"]:
                 self.open_wheel()
             if self.open:
                 aim = self.wheel.aim(self.pointer(), len(self.sections))

@@ -1,0 +1,30 @@
+namespace ctrlwheel
+
+test "a short press posts exactly one paste and autorepeat is suppressed" {
+    let p = Phase.Idle
+    assert step(mut p, .Press, 0, 300, true, false) == .Suppress
+    assert step(mut p, .Repeat, 150, 300, true, false) == .Suppress
+    assert step(mut p, .Tick, 299, 300, true, false) == .Pass
+    assert step(mut p, .Release, 299, 300, true, false) == .Paste
+    assert step(mut p, .Release, 300, 300, true, false) == .Pass
+    assert step(mut p, .Press, 302, 300, false, false) == .Pass
+    assert p == .Idle
+}
+
+test "clicks, cancellation and V release never double paste" {
+    let p = Phase.Idle
+    let _ = step(mut p, .Press, 40, 300, true, false)
+    assert step(mut p, .Tick, 340, 300, true, false) == .Show
+    for event in [Event.Escape, Event.Click, Event.OtherClick] {
+        p = .Visible
+        assert step(mut p, .Click, 350, 300, true, false) == .Pass
+        let result = step(mut p, event, 360, 300, true, true)
+        assert result == (if event == .Click { Effect.Pick } else { Effect.Cancel })
+        assert step(mut p, .Release, 400, 300, true, false) == .Suppress
+        assert p == .Idle
+    }
+    p = .Visible
+    assert step(mut p, .Release, 500, 300, true, true) == .Pick
+    p = .Original
+    assert step(mut p, .Release, 700, 300, true, false) == .Paste
+}

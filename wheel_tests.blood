@@ -1,0 +1,28 @@
+namespace ctrlwheel
+
+test "wheel follows enabled sections in order and preserves plain text bytes" {
+    let r = rules()?
+    let data = "A,B\r\n1,2"
+    let items = sections(data, Settings {}, ["hello"], r)
+    assert items.len() == 4 && items[0].kind == .Table
+    assert items[0].meta == "2 rows × 2 columns"
+    assert items[1].text == data && items[2].kind == .List
+    assert items[3].kind == .Recent
+    assert sections("x", Settings { plain: false, list: false, recent: false }, ["y"], r).is_empty()
+}
+
+test "screen edges, the center and history rows share rendering coordinates" {
+    let r = rules()?
+    let screen = Rect { x: -1440.0, y: 50.0, width: 1440.0, height: 900.0 }
+    let items = sections("", Settings {}, ["first", "second"], r)
+    let w = layout(move items, Point { x: -3.0, y: 60.0 }, screen)
+    assert w.above && w.center.x <= -170.0
+    assert hit(w, w.center) == .Some(Aim {})
+    let recent = Point { x: w.center.x, y: w.center.y + 92.0 }
+    w.aim = hit(w, recent) ?? Aim {}
+    assert w.aim.index == .Some(0)
+    let y = w.center.y + panel_top(w, card_height(w.items[0])) - 56.0
+    let choice = hit(w, Point { x: w.center.x, y }) ?? Aim {}
+    assert choice.index == .Some(0) && choice.row == 1
+    assert hit(w, Point { x: 300.0, y: 300.0 }).is_none()
+}

@@ -1,0 +1,129 @@
+namespace ctrlwheel
+
+priv struct Rules {
+    marker: regex.Matcher
+    columns: regex.Matcher
+}
+
+priv fn rules() -> Rules fails { regex.Refused } {
+    Rules {
+        marker: regex.Matcher.compile(r"^(?:[-*•·–—▪◦○●]|\d{1,3}[.)]|[a-zA-Z][.)])\s+", .{})?
+        columns: regex.Matcher.compile(r"\s{2,}", .{})?
+    }
+}
+
+priv fn normalized(text: str) -> str {
+    if !text.contains("\r") { return text.clone() }
+    text.replace("\r\n", "\n").replace("\r", "\n")
+}
+
+// Character limits must never split the UTF-8 bytes of a copied character.
+priv fn prefix(text: str, limit: u64) -> str {
+    if text.len() > limit {
+        let n: u64 = 0
+        for pair in text.char_indices() {
+            if n == limit { return text[0..pair.0].clone() }
+            n += 1
+        }
+    }
+    text.clone()
+}
+
+priv fn remember(mut history: Vec<str>, text: str) {
+    if text.trim_view().is_empty() { return }
+    let item = prefix(normalized(text), 200000)
+    if history.find_index({ old => old == item }) is .Some(i) {
+        let _ = history.try_remove(i)
+    }
+    history.insert(0, move item) catch { NotFound {} => return }
+    history.truncate(10)
+}
+
+priv fn as_list(lines: Vec<str>, marker: regex.Matcher) -> str {
+    let result = ""
+    for line in lines {
+        let s = line.trim_view()
+        let start = if regex.find(marker, s) is .Some(span) { span.hi } else { 0 }
+        let item = s[start..s.len()].trim_view()
+        if item.is_empty() { continue }
+        if !result.is_empty() { result.push("\n") }
+        result.push("• ")
+        result.push(item)
+    }
+    result
+}
+
+priv fn csv_rows(text: str) -> Vec<Vec<str>> fails { csv.Error, std.Malformed } {
+    let cursor = csv.Cursor.new(csv.bom_len(text), 1)
+    let record = csv.OwnedRecord.new()
+    let rows: Vec<Vec<str>> = []
+    while cursor.next_record(text, csv.Options.rfc4180(), mut record)? is .Some(row) {
+        if row.fields == 1 && std.text.from_utf8_slice(record.field(0))?.trim_view().is_empty() {
+            continue
+        }
+        let cells: Vec<str> = []
+        for i in 0..row.fields {
+            let cell = std.text.from_utf8_slice(record.field(i))?
+            cells.push(cell.replace("\n", " "))
+        }
+        rows.push(move cells)
+    }
+    rows
+}
+
+priv fn aligned_row(line: str, columns: regex.Matcher) -> Vec<str> {
+    let s = line.trim_view()
+    let cells: Vec<str> = []
+    let pos: u64 = 0
+    let gaps = regex.find_all(columns, s)
+    for i in 0..gaps.len() {
+        let gap = gaps[i]
+        cells.push(s[pos..gap.lo].clone())
+        pos = gap.hi
+    }
+    cells.push(s[pos..s.len()].clone())
+    cells
+}
+
+priv fn markdown_row(line: str) -> Vec<str> {
+    let s = line.trim()
+    let left = s.strip_prefix("|") ?? s.clone()
+    (left.strip_suffix("|") ?? left.clone()).split("|")
+}
+
+priv fn divider(cell: str) -> bool {
+    let s = cell.trim().trim_matches(":")
+    !s.is_empty() && s.replace("-", "").is_empty()
+}
+
+// Only rectangular input is offered as a table. Excel and Numbers accept tab-separated cells.
+priv fn as_table(lines: Vec<str>, columns: regex.Matcher) -> Option<str> {
+    if lines.len() < 2 { return .None }
+    let rows: Vec<Vec<str>> = []
+    if lines.all({ s => s.contains("\t") }) {
+        for line in lines { rows.push(line.split("\t")) }
+    } else if lines.all({ s => s.contains("|") }) {
+        for line in lines { rows.push(markdown_row(line)) }
+        if rows[1].len() == rows[0].len() && rows[1].all(divider) {
+            let _ = rows.try_remove(1)
+        } else if !lines.all({ s => s.trim_view().starts_with("|") }) {
+            return .None
+        }
+    } else if lines.all({ s => s.contains(",") && !s.contains("\t") }) {
+        rows = csv_rows(std.text.join(lines, "\n")) ?? []
+    } else {
+        for line in lines { rows.push(aligned_row(line, columns)) }
+    }
+    if rows.len() < 2 || rows[0].len() < 2 { return .None }
+    let width = rows[0].len()
+    let out = ""
+    for row in rows {
+        if row.len() != width { return .None }
+        if !out.is_empty() { out.push("\n") }
+        for i in 0..width {
+            if i > 0 { out.push("\t") }
+            out.push(row[i].trim_view())
+        }
+    }
+    .Some(out)
+}

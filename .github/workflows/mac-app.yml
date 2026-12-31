@@ -10,20 +10,26 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm install --no-save electron@40.10.2 electron-builder@26.0.12
-      - run: sh mac/build-glass.sh
-      - name: Build universal disk image without a signing identity
-        run: npx --no-install electron-builder --mac dmg --universal --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Install Blood from the pinned release
+        run: |
+          version=$(awk -F'"' '/^    toolchain:/ {print $2}' package.blood)
+          base="https://github.com/anomalyco/blood/releases/download/v$version"
+          archive="blood-$version-macos-arm64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -fsSL "$base/$archive" -o "$archive"
+          curl -fsSL "$base/SHA256SUMS.txt" -o SHA256SUMS.txt
+          grep "  $archive$" SHA256SUMS.txt | shasum -a 256 -c -
+          mkdir blood-bin
+          tar -xzf "$archive" -C blood-bin
+          echo "$RUNNER_TEMP/blood-bin" >> "$GITHUB_PATH"
       - run: |
-          hdiutil verify dist/CtrlWheel-*.dmg
-          lipo dist/mac-universal/CtrlWheel.app/Contents/MacOS/CtrlWheel -verify_arch arm64 x86_64
+          blood pkg fetch
+          blood --frozen test --engine native
+          blood --frozen check
+          blood --frozen lint
+      - run: mac/build.sh
+      - run: dist/CtrlWheel.app/Contents/MacOS/CtrlWheel --smoke-test
+      - run: mac/dmg.sh
       - uses: actions/upload-artifact@v4
         with:
           name: macos
@@ -38,6 +44,14 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: dotnet publish src/CtrlWheel/CtrlWheel.csproj -c Release -o dist/windows
+      - name: Check the published Windows executable
+        shell: pwsh
+        run: |
+          $exe = Get-Item dist/windows/CtrlWheel.exe
+          $process = Start-Process -FilePath $exe.FullName -ArgumentList '--export-icon', 'dist/check.ico' -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or !(Test-Path dist/check.ico)) { throw "Icon export failed" }
+          $version = ([xml](Get-Content -Raw src/CtrlWheel/CtrlWheel.csproj)).Project.PropertyGroup.Version | Where-Object { $_ }
+          if ($exe.VersionInfo.ProductVersion -notlike "$version*") { throw "Unexpected version" }
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -49,16 +63,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          python3 -m compileall -q linux shared
+          python3 -m compileall -q linux
           bash -n linux/run.sh
-          version=$(node -p "require('./package.json').version")
+          version=$(awk -F'"' '/^    version:/ {print $2}' package.blood)
           folder="CtrlWheel-$version-linux"
-          mkdir -p "dist/$folder/src/CtrlWheel"
-          cp -r linux shared "dist/$folder/"
-          find "dist/$folder" -type d -name __pycache__ -prune -exec rm -r {} +
-          cp src/CtrlWheel/CtrlWheel.png "dist/$folder/src/CtrlWheel/"
-          cp LICENSE "dist/$folder/"
-          tar -czf "dist/$folder.tar.gz" -C dist "$folder"
+          mkdir -p dist
+          git archive --prefix="$folder/" --format=tar.gz -o "dist/$folder.tar.gz" HEAD -- linux assets/ctrlwheel.png LICENSE
+          tar -xzf "dist/$folder.tar.gz" -C dist
+      - name: Test the packaged wheel in a virtual X11 session
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-tk python3-venv xclip xauth xvfb
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          cd dist/CtrlWheel-*-linux/linux
+          python -m pip install -r requirements.txt
+          PYTHONPATH=. xvfb-run -a python "$GITHUB_WORKSPACE/.github/test_linux.py"
       - uses: actions/upload-artifact@v4
         with:
           name: linux

@@ -1,0 +1,89 @@
+namespace ctrlwheel
+
+priv const HOLD: u64 = 2
+priv const SECTIONS: u64 = 3
+priv const PERMISSIONS: u64 = 4
+priv const PRIVACY: str = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?"
+
+priv fn build_menu(p: Settings, hooked: bool, startup: bool) needs { Mac } {
+    Mac.item(0, 0, "CtrlWheel, Duneholy", false)
+    Mac.item(0, 0, if hooked { "Keyboard hook: on" } else { "Keyboard hook: off" }, false)
+    Mac.item(0, 1, if p.on { "On" } else { "Off" }, p.on)
+    Mac.item(0, HOLD, "Hold for", false)
+    let delays: [u64; 5] = [200, 300, 400, 500, 700]
+    for ms in delays {
+        let title = if ms == 300 { "300 ms (default)" } else { "$ms ms" }
+        Mac.item(HOLD, ms, title, p.holdMs == ms)
+    }
+    Mac.item(0, SECTIONS, "Sections", false)
+    Mac.item(SECTIONS, 10, label(.Table), p.table)
+    Mac.item(SECTIONS, 11, label(.Plain), p.plain)
+    Mac.item(SECTIONS, 12, label(.List), p.list)
+    Mac.item(SECTIONS, 13, "Recent copies", p.recent)
+    Mac.item(0, 14, "Section color…", false)
+    Mac.item(0, 15, "Section Transparency…", false)
+    Mac.item(0, 0, "", false)
+    Mac.item(0, PERMISSIONS, "Permissions", false)
+    let status = if startup { "Enabled" } else { "Disabled" }
+    Mac.item(PERMISSIONS, 20, "Launch at startup: $status", false)
+    Mac.item(PERMISSIONS, 21, "Device management & data access", false)
+    Mac.item(PERMISSIONS, 22, "Input Monitoring", false)
+    Mac.item(PERMISSIONS, 23, "Request macOS prompts once", false)
+    Mac.item(PERMISSIONS, 24, "Retry keyboard hook", false)
+    Mac.item(0, 0, "", false)
+    Mac.item(0, 30, "Quit CtrlWheel", false)
+}
+
+@repr(C) @derive(Copy)
+pub struct MenuStatus { hooked: bool, startup: bool }
+
+@export("cw_menu")
+pub fn menu(handle: u64, status: MenuStatus) {
+    let .Some(app) = std.hot.try_box_take<App>(handle) else { return }
+    provide { Mac } { build_menu(app.prefs, status.hooked, status.startup) }
+    let _ = std.hot.try_box_put(handle, move app)
+}
+
+priv fn update(mut p: Settings, tag: u64, value: u64) -> bool needs { Mac } {
+    match tag {
+        1 => { p.on = !p.on }
+        200 | 300 | 400 | 500 | 700 => { p.holdMs = tag }
+        10 => { p.table = !p.table }
+        11 => { p.plain = !p.plain }
+        12 => { p.list = !p.list }
+        13 => { p.recent = !p.recent }
+        16 => { p.accent = std.text.fmt_hex_u64_upper(value, 6) }
+        17 => { p.opacity = std.num.clamp(value, 1, 100) }
+        31 => { p.permissionHintDismissed = true }
+        32 => { p.permissionHintDismissed = false }
+        _ => {
+            match tag {
+                14 => Mac.pick_color(p.accent)
+                15 => Mac.pick_opacity(p.opacity)
+                20 => Mac.open_settings("x-apple.systempreferences:com.apple.LoginItems-Settings.extension")
+                21 => Mac.open_settings("${PRIVACY}Privacy_Accessibility")
+                22 => Mac.open_settings("${PRIVACY}Privacy_ListenEvent")
+                23 => Mac.prompt()
+                24 => Mac.retry()
+                30 => Mac.quit()
+                _ => {}
+            }
+            return false
+        }
+    }
+    true
+}
+
+@export("cw_action")
+pub fn action(handle: u64, tag: u64, value: u64) {
+    let .Some(app) = std.hot.try_box_take<App>(handle) else { return }
+    provide { Mac } {
+        if update(mut app.prefs, tag, value) { Mac.save(std.json.encode(app.prefs)) }
+    }
+    let _ = std.hot.try_box_put(handle, move app)
+}
+
+@export("cw_hint_dismissed")
+pub fn hint_dismissed(handle: u64) -> bool {
+    std.hot.try_with_box<App, bool>(handle, { app => app.prefs.permissionHintDismissed }) ?? true
+}

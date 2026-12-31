@@ -1,0 +1,43 @@
+namespace ctrlwheel
+
+// Keep the names in the existing ~/Library/Application Support/CtrlWheel/settings.json.
+@derive(std.Json)
+priv struct Settings {
+    on: bool = true
+    holdMs: u64 = 300
+    table: bool = true
+    plain: bool = true
+    list: bool = true
+    recent: bool = true
+    accent: str = "314B8E"
+    opacity: u64 = 1
+    permissionHintDismissed: bool = false
+}
+
+priv fn color(value: str) -> str {
+    let hex = value.strip_prefix("#") ?? value.clone()
+    if hex.len() == 6 {
+        for i in 0..6 {
+            if !std.text.is_ascii_hexdigit(hex.byte(i)) { return "314B8E" }
+        }
+        return hex.ascii_upper_str()
+    }
+    "314B8E"
+}
+
+priv fn settings_from(data: [u8]) -> Settings {
+    let json = std.json.Cursor.new(data)
+    let delay = json.i64_or("holdMs", 300) ?? 300
+    let opacity = json.i64_or("opacity", 1) ?? 1
+    Settings {
+        on: json.bool_or("on", true) ?? true
+        holdMs: if delay == 0 { 300 } else { std.num.clamp(delay, 150, 1500).to_u64() }
+        table: json.bool_or("table", true) ?? true
+        plain: json.bool_or("plain", true) ?? true
+        list: json.bool_or("list", true) ?? true
+        recent: json.bool_or("recent", true) ?? true
+        accent: color(json.str_or("accent", "") ?? "")
+        opacity: std.num.clamp(opacity, 1, 100).to_u64()
+        permissionHintDismissed: json.bool_or("permissionHintDismissed", false) ?? false
+    }
+}
