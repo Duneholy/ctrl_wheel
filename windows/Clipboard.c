@@ -61,9 +61,9 @@ bool restoreClipboard(void) {
             if (SetClipboardData(saved[i].format, saved[i].data)) saved[i].data = NULL;
         }
         markPrivate();
-        observed = GetClipboardSequenceNumber();
     }
     CloseClipboard();
+    if (GetClipboardOwner() == host) observed = GetClipboardSequenceNumber();
     clearBackup();
     KillTimer(host, Restore);
     return true;
@@ -132,8 +132,10 @@ bool writeFormats(const uint8_t *text, size_t length, const uint8_t *html, size_
     if (hlen) put(RegisterClipboardFormatW(L"HTML Format"), html, hlen, 1);
     if (rlen) put(RegisterClipboardFormatW(L"Rich Text Format"), rtf, rlen, 1);
     markPrivate();
-    temporary = GetClipboardSequenceNumber();
+    // Closing a Unicode clipboard may synthesize additional Windows formats
+    // and advance the sequence. Record the final number, then recheck the owner.
     CloseClipboard();
+    temporary = GetClipboardSequenceNumber();
     SetTimer(host, Restore, 700, NULL);
     if (!ok) restoreClipboard();
     return ok;
