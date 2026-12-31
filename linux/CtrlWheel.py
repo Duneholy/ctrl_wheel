@@ -219,20 +219,19 @@ class App:
                     self.wheel.row = row
                 self.wheel.opacity = self.settings.get("opacity", 10)
                 self.wheel.draw(self.sections, aim, self.settings["accent"])
+            # Only the grabbed key can be replayed. A mapping notification may be queued
+            # ahead of its press, and replaying then would lose the matching release.
             while self.display.pending_events():
                 ev = self.display.next_event()
                 if ev.type in (X.KeyPress, X.KeyRelease):
                     self.on_key(ev)
-                else:
-                    self._allow(X.ReplayKeyboard, X.CurrentTime)
             if int(time.monotonic() * 2) != getattr(self, "_tick", None):
                 self._tick = int(time.monotonic() * 2)
                 if not self.open:
                     self.note_clip()
-        except Exception:
-            pass
-        if self.tk.winfo_exists():
-            self.tk.after(30, self.pump)
+        finally:
+            if self.tk.winfo_exists():
+                self.tk.after(30, self.pump)
 
     def run(self) -> None:
         self.tk.mainloop()
