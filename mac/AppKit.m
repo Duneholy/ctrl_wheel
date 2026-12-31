@@ -157,15 +157,16 @@ void cw_pick_color(const uint8_t *bytes, size_t len) {
     [picker makeKeyAndOrderFront:nil];
 }
 
-void cw_pick_opacity(uint64_t opacity) {
+void cw_pick_glass(uint64_t opacity, const uint8_t *bytes, size_t len) {
+    NSColor *color = CWColor(bytes, len);
     dispatch_async(dispatch_get_main_queue(), ^{
         inDialog = YES;
         CtrlWheel *controller = (CtrlWheel *)NSApp.delegate;
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"Glass opacity";
-        alert.informativeText = @"From clear to frosted, for both the wheel and its preview.";
+        alert.informativeText = @"Adjust the glass and selection outline on the wheel and preview.";
         NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 280, 138)];
-        [box addSubview:CWGlassSample(opacity)];
+        [box addSubview:CWGlassSample(opacity, color)];
         NSSlider *slider = [NSSlider sliderWithValue:opacity minValue:1 maxValue:100 target:controller action:@selector(slide:)];
         slider.continuous = YES;
         slider.frame = NSMakeRect(0, 0, 280, 26);

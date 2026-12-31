@@ -1,18 +1,40 @@
 namespace ctrlwheel
 
-// The live glass and neutral tint sit below the opaque lettering and rim.
+// The live glass and neutral tint sit below the lettering and rim.
 // Their combined attenuation of fine background detail follows the slider.
 @repr(C) @derive(Copy)
-pub struct GlassOptics { material: f64, tint: f64, contrast: f64 }
+pub struct GlassOptics { material: f64, tint: f64, outline: f64 }
 
 @export("cw_glass_optics")
 pub fn glass_optics(percent: u64) -> GlassOptics {
     let level = std.num.clamp(percent, 1, 100).to_f64()
-    let tint = 0.65 * ((level - 1.0) / 99.0)
+    let progress = (level - 1.0) / 99.0
+    let tint = 0.65 * progress
     // Sequential layers transmit (1 - material) * (1 - tint) of the original.
     let material = (level / 100.0 - tint) / (1.0 - tint)
-    // Local contrast is confined to the label bounds, even at minimum opacity.
-    GlassOptics { material, tint, contrast: 0.34 * (1.0 - material) }
+    // Keep a visible selection at minimum opacity and the original stroke at 100%.
+    GlassOptics { material, tint, outline: 0.28 + 0.64 * progress }
+}
+
+// AppKit draws white glyphs in premultiplied RGBA. Alpha limits the contrast
+// adjustment to their cores, leaving antialiasing to the original text.
+// The burn level compensates for the lighter glass in Aqua. Under colored
+// pixels (e.g. emoji) use black so the difference blend preserves their hue.
+@export("cw_glass_ink")
+pub fn glass_ink(dark: bool, mut rgba: [u8]) -> bool {
+    if rgba.len() % 4 != 0 { return false }
+    let burn: u8 = if dark { 143 } else { 116 }
+    for i in 0..(rgba.len() / 4) {
+        let at = i * 4
+        let a = rgba[at + 3]
+        let white = rgba[at] == a && rgba[at + 1] == a && rgba[at + 2] == a
+        let level = if a >= 128 && white { burn } else { 0 }
+        rgba[at] = level
+        rgba[at + 1] = level
+        rgba[at + 2] = level
+        rgba[at + 3] = if a >= 128 { 255 } else { 0 }
+    }
+    true
 }
 
 @repr(C) @derive(Copy)

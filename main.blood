@@ -32,6 +32,7 @@ priv extern service Desktop {
     fn item(parent: u64, tag: u64, title: [u8], checked: bool) = "cw_item"
     fn pick_color(accent: [u8]) = "cw_pick_color"
     fn pick_opacity(opacity: u64) = "cw_pick_opacity"
+    fn pick_glass(opacity: u64, accent: [u8]) = "cw_pick_glass"
     fn open_settings(url: [u8]) = "cw_open_settings"
     fn prompt() = "cw_prompt"
     fn retry() = "cw_retry"

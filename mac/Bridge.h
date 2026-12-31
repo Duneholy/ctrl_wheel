@@ -25,13 +25,14 @@ void CWRestoreClipboard(void);
 void cw_hide(void);
 // Stateless rendering entry points exported by glass.blood.
 typedef struct { double x, y; } CWGlassLight;
-typedef struct { double material, tint, contrast; } CWGlassOptics;
+typedef struct { double material, tint, outline; } CWGlassOptics;
 CWGlassOptics cw_glass_optics(uint64_t percent);
+bool cw_glass_ink(bool dark, uint8_t *bytes, size_t length);
 CWGlassLight cw_glass_light(double dx, double dy);
 bool cw_glass_mask(uint64_t width, uint64_t height, double radius, double scale, uint8_t *bytes, size_t length);
 double cw_glass_spring(double *values, size_t count);
 
 bool CWCheckSurfaces(NSInteger value);
 void CWUpdateLight(NSPoint screenPoint);
-NSView *CWGlassSample(NSInteger value);
+NSView *CWGlassSample(NSInteger value, NSColor *color);
 void CWPreviewOpacity(NSInteger value);

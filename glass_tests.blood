@@ -4,16 +4,36 @@ test "the glass slider controls the material even at one percent" {
     let clear = glass_optics(1)
     assert clear.material == 0.01 && clear.tint == 0.0
     assert glass_optics(0).material == clear.material
-    assert glass_optics(101).material == 1.0 && glass_optics(100).contrast == 0.0
+    assert glass_optics(101).material == 1.0 && glass_optics(101).outline == glass_optics(100).outline
+    assert clear.outline == 0.28 && std.f64.abs(glass_optics(100).outline - 0.92) < 0.000001
     let previous = 0.0
+    let previous_outline = 0.0
     for i in 1..=100 {
         let o = glass_optics(i)
         let transmitted = (1.0 - o.material) * (1.0 - o.tint)
         assert std.f64.abs(1.0 - transmitted - i.to_f64() / 100.0) < 0.000001
         assert o.material > previous && o.material <= 1.0
         assert o.tint >= 0.0 && o.tint <= 0.65
+        assert o.outline > previous_outline && o.outline <= 1.0
         previous = o.material
+        previous_outline = o.outline
     }
+}
+
+test "ink contrast follows only glyphs and leaves the space between them clear" {
+    let pixels: [u8; 16] = [255, 255, 255, 255, 0, 0, 0, 0, 127, 127, 127, 127, 128, 128, 128, 128]
+    assert glass_ink(false, mut pixels)
+    assert pixels[3] == 255 && pixels[15] == 255
+    for i in 0..3 {
+        assert pixels[i] == 116 && pixels[12 + i] == 116
+    }
+    for i in 4..12 { assert pixels[i] == 0 }
+    let emoji: [u8; 8] = [255, 120, 45, 255, 255, 255, 255, 255]
+    assert glass_ink(true, mut emoji)
+    assert emoji[0] == 0 && emoji[1] == 0 && emoji[2] == 0 && emoji[3] == 255
+    assert emoji[4] == 143 && emoji[7] == 255
+    let partial: [u8; 3] = [1, 2, 3]
+    assert !glass_ink(false, mut partial)
 }
 
 test "rim light follows the pointer" {

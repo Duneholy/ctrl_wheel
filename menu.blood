@@ -64,7 +64,11 @@ priv fn update(mut p: Settings, tag: u64, value: u64) -> bool needs { Desktop } 
         _ => {
             match tag {
                 14 => Desktop.pick_color(p.accent)
-                15 => Desktop.pick_opacity(p.opacity)
+                15 => if std.os.target() == .MacOs {
+                    Desktop.pick_glass(p.opacity, p.accent)
+                } else {
+                    Desktop.pick_opacity(p.opacity)
+                }
                 20 => {
                     if std.os.target() == .Windows { Desktop.startup(false) }
                     if std.os.target() == .MacOs { Desktop.open_settings("x-apple.systempreferences:com.apple.LoginItems-Settings.extension") }
