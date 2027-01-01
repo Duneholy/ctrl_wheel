@@ -280,7 +280,7 @@ void cw_card(double top, double height, const uint8_t *title, size_t len, const 
         [card removeFromSuperview];
         card = surface(frame, MIN(18, height/2));
     } else {
-        // Keep the live lens in place while highlighting different history rows.
+        // Reuse the lens when another section needs the same frame.
         card.ink.subviews = @[];
         [card.row removeFromSuperlayer];
         card.row = nil;
@@ -297,15 +297,21 @@ void cw_card(double top, double height, const uint8_t *title, size_t len, const 
     }
 }
 
-void cw_line(double offset, const uint8_t *bytes, size_t len, bool selected) {
-    CGFloat y = NSHeight(card.bounds) - offset;
-    if (selected) {
+void cw_select_row(double offset) {
+    if (!card.row) {
         card.row = [CALayer layer];
-        card.row.frame = CGRectMake(8, y - 11, 324, 22);
         card.row.cornerRadius = 6;
         card.row.backgroundColor = [accent colorWithAlphaComponent:0.22].CGColor;
         [card.body.layer insertSublayer:card.row atIndex:0];
     }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    card.row.frame = CGRectMake(8, NSHeight(card.bounds) - offset - 11, 324, 22);
+    [CATransaction commit];
+}
+
+void cw_line(double offset, const uint8_t *bytes, size_t len) {
+    CGFloat y = NSHeight(card.bounds) - offset;
     label(card, NSMakeRect(16, y - 9, 308, 18), CWString(bytes, len), 13, NSFontWeightRegular);
 }
 
@@ -378,6 +384,12 @@ static bool checkOptics(CWPane *pane, NSInteger value) {
         fabs(pane.selection.opacity - optics.outline) < 0.001 &&
         pane.body.superview == pane && pane.body.alphaValue == 1.0 &&
         pane.subviews.lastObject == pane.body;
+}
+
+bool CWCheckHistoryRow(void) {
+    NSTextField *last = (NSTextField *)card.ink.subviews.lastObject;
+    return card.row && card.ink.subviews.count == 3 && [pill.stringValue isEqual:@"2 / 2"] &&
+        [last.stringValue isEqual:@"2   previous"] && NSMidY(last.frame) == CGRectGetMidY(card.row.frame);
 }
 
 bool CWCheckSurfaces(NSInteger value) {

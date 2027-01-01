@@ -62,3 +62,16 @@ test "preview limits are independent of paste contents and row counts" {
     assert rows[0].preview.len() == 6 && rows[0].meta == "12 rows × 2 columns"
     assert rows[2].preview.len() == 8 && rows[2].meta == "12 items"
 }
+
+test "history labels and hit testing use the same row numbers" {
+    let r = rules()?
+    let history: Vec<str> = ["first\ncopy", "second", "third"]
+    let items = prepare_sections("", Settings {}, mut history, r)
+    let w = layout(move items, Point { x: 400.0, y: 450.0 }, Rect { x: 0.0, y: 0.0, width: 800.0, height: 900.0 })
+    assert w.items[0].preview == ["1   first copy", "2   second", "3   third"]
+    w.aim = Aim { index: .Some(0) }
+    for row in 0..3 {
+        let y = w.center.y + panel_top(w, card_height(w.items[0])) - row_offset(row)
+        assert hit(w, Point { x: w.center.x, y }) == .Some(Aim { index: .Some(0), row })
+    }
+}

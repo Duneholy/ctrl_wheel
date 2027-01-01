@@ -76,8 +76,12 @@ priv fn sections_from(original: str, text: str, prefs: Settings, history: Vec<st
         }
     }
     if prefs.recent && !history.is_empty() {
-        let preview = history.map { entry => std.text.join(prefix(entry, 120).split_whitespace(), " ") }
         let count = history.len()
+        let preview: Vec<str> = Vec.with_capacity(count)
+        for i in 0..count {
+            let line = std.text.join(prefix(history[i], 120).split_whitespace(), " ")
+            preview.push("${i + 1}   $line")
+        }
         let meta = if count == 1 { "Recent copy" } else { "$count recent copies" }
         items.push(Section { kind: .Recent, text: "", meta, preview })
     }
@@ -97,9 +101,16 @@ priv fn orbit(i: u64, count: u64) -> Point {
     Point { x: 92.0 * sin, y: 92.0 * cos }
 }
 
+priv const HISTORY_TOP: f64 = 28.0
+priv const ROW_HEIGHT: f64 = 22.0
+
+priv fn row_offset(row: u64) -> f64 {
+    HISTORY_TOP + (row.to_f64() + 0.5) * ROW_HEIGHT
+}
+
 priv fn card_height(item: Section) -> f64 {
     let n = item.preview.len().to_f64()
-    if item.kind == .Recent { 36.0 + n * 22.0 } else { 52.0 + n * 18.0 }
+    if item.kind == .Recent { HISTORY_TOP + n * ROW_HEIGHT + 8.0 } else { 52.0 + n * 18.0 }
 }
 
 @derive(Copy, Eq)
@@ -165,8 +176,8 @@ priv fn hit(w: Wheel, point: Point) -> Option<Aim> {
     let height = card_height(item)
     let offset = panel_top(w, height) - y
     if x < -170.0 || x > 170.0 || offset < 0.0 || offset > height { return .None }
-    if item.kind == .Recent && offset >= 28.0 && offset < height - 8.0 {
-        return .Some(Aim { index: .Some(i), row: ((offset - 28.0) / 22.0).to_u64() })
+    if item.kind == .Recent && offset >= HISTORY_TOP && offset < height - 8.0 {
+        return .Some(Aim { index: .Some(i), row: ((offset - HISTORY_TOP) / ROW_HEIGHT).to_u64() })
     }
     .Some(w.aim)
 }

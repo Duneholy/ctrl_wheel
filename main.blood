@@ -26,7 +26,8 @@ priv extern service Desktop {
     fn button(x: f64, y: f64, title: [u8], icon: [u8]) = "cw_button"
     fn highlight(index: i64, pill: [u8]) = "cw_highlight"
     fn card(top: f64, height: f64, title: [u8], meta: [u8]) = "cw_card"
-    fn line(offset: f64, line: [u8], selected: bool) = "cw_line"
+    fn line(offset: f64, line: [u8]) = "cw_line"
+    fn select_row(offset: f64) = "cw_select_row"
     fn show() = "cw_show"
     fn hide() = "cw_hide"
     fn item(parent: u64, tag: u64, title: [u8], checked: bool) = "cw_item"
@@ -62,36 +63,6 @@ priv fn clipboard() -> str needs { Desktop } {
     Vec.into_str(move buf) ?? ""
 }
 
-priv fn draw_preview(w: Wheel, prefs: Settings) needs { Desktop } {
-    if std.os.target() != .MacOs {
-        draw_overlay(w, prefs)
-        return
-    }
-    let .Some(i) = w.aim.index else {
-        Desktop.highlight(-1, "Paste")
-        Desktop.card(panel_top(w, 28.0), 28.0, "Click a section or release V to paste · Esc cancels", "")
-        return
-    }
-    let item = w.items[i]
-    let recent = item.kind == .Recent
-    let row = w.aim.row + 1
-    let count = item.preview.len()
-    let pill = if recent { "$row / $count" } else { label(item.kind) }
-    Desktop.highlight(i.to_i64(), pill)
-    let height = card_height(item)
-    let title = if recent { "" } else { label(item.kind) }
-    Desktop.card(panel_top(w, height), height, title, item.meta)
-    for n in 0..count {
-        let line = item.preview[n]
-        if recent {
-            let number = n + 1
-            Desktop.line(39.0 + 22.0 * n.to_f64(), "$number   $line", n == w.aim.row)
-        } else {
-            Desktop.line(44.0 + 18.0 * n.to_f64(), line, false)
-        }
-    }
-}
-
 priv fn show_wheel(mut app: App, point: Point) needs { Desktop } {
     let items = prepare_sections(clipboard(), app.prefs, mut app.history, app.rules)
     if items.is_empty() {
@@ -100,17 +71,7 @@ priv fn show_wheel(mut app: App, point: Point) needs { Desktop } {
     }
     app.phase = .Visible
     app.wheel = layout(move items, point, Desktop.screen())
-    let w = app.wheel
-    if std.os.target() == .MacOs {
-        Desktop.begin(w.center.x, w.center.y, app.prefs.accent, app.prefs.opacity)
-        for i in 0..w.items.len() {
-            let p = orbit(i, w.items.len())
-            let kind = w.items[i].kind
-            Desktop.button(p.x, p.y, label(kind), symbol(kind))
-        }
-    }
-    draw_preview(w, app.prefs)
-    if std.os.target() == .MacOs { Desktop.show() }
+    draw_wheel(app.wheel, app.prefs)
 }
 
 priv fn pick(app: App) needs { Desktop } {
@@ -144,8 +105,9 @@ priv fn dispatch(mut app: App, event: Event, now: u64, point: Point) -> bool nee
     if effect == .Track || effect == .Pick {
         if target is .Some(aim) {
             if aim != app.wheel.aim {
+                let previous_aim = app.wheel.aim
                 app.wheel.aim = aim
-                if effect == .Track { draw_preview(app.wheel, app.prefs) }
+                if effect == .Track { draw_wheel(app.wheel, app.prefs, .Some(previous_aim)) }
             }
         }
     }

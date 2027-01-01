@@ -39,6 +39,7 @@ bool cw_glass_mask(uint64_t width, uint64_t height, double radius, double scale,
 double cw_glass_spring(double *values, size_t count);
 
 bool CWCheckSurfaces(NSInteger value);
+bool CWCheckHistoryRow(void);
 void CWUpdateLight(NSPoint screenPoint);
 NSView *CWGlassSample(NSInteger value, NSColor *color);
 void CWPreviewOpacity(NSInteger value);

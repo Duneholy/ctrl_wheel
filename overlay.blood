@@ -21,50 +21,84 @@ priv fn glyph(kind: Kind) -> str {
     }
 }
 
-priv fn draw_overlay(w: Wheel, prefs: Settings) needs { Desktop } {
+// AppKit keeps its views until hide. The bitmap backends repaint the full
+// frame when the selection changes. All three share the same card layout.
+priv fn draw_wheel(w: Wheel, prefs: Settings, previous: Option<Aim> = .None) needs { Desktop } {
+    let repaint = std.os.target() != .MacOs || previous.is_none()
     let accent = rgb(prefs.accent)
-    Desktop.begin(w.center.x, w.center.y, prefs.accent, prefs.opacity)
+    if repaint {
+        Desktop.begin(w.center.x, w.center.y, prefs.accent, prefs.opacity)
+        draw_buttons(w, prefs.opacity, accent)
+    }
+    if w.aim.index is .Some(i) {
+        draw_card(w, i, accent, previous)
+    } else if std.os.target() == .MacOs {
+        Desktop.highlight(-1, "Paste")
+        Desktop.card(panel_top(w, 28.0), 28.0, "Click a section or release V to paste · Esc cancels", "")
+    } else {
+        Desktop.text(-40.0, 0.0, 80.0, 12, INK, true, "Cancel")
+        let top = -panel_top(w, 28.0)
+        Desktop.box(-170.0, top, 340.0, 28.0, 14.0, PANEL, 96)
+        Desktop.text(-164.0, top + 14.0, 328.0, 12, INK, true, "Point at a section and release V · Esc cancels")
+    }
+    if repaint { Desktop.show() }
+}
+
+priv fn draw_buttons(w: Wheel, opacity: u64, accent: u32) needs { Desktop } {
     for i in 0..w.items.len() {
         let p = orbit(i, w.items.len())
         let kind = w.items[i].kind
+        if std.os.target() == .MacOs {
+            Desktop.button(p.x, p.y, label(kind), symbol(kind))
+            continue
+        }
         let active = w.aim.index == .Some(i)
         let bg = if active { accent } else { PANEL }
-        let alpha = if active { 100 } else { 64 + prefs.opacity * 36 / 100 }
+        let alpha = if active { 100 } else { 64 + opacity * 36 / 100 }
         Desktop.box(p.x - 46.0, -p.y - 46.0, 92.0, 92.0, 46.0, bg, alpha)
         let fg: u32 = if active && bright(accent) { 0x11131C } else { INK }
         Desktop.text(p.x - 42.0, -p.y - 10.0, 84.0, 21, fg, true, glyph(kind))
         Desktop.text(p.x - 42.0, -p.y + 15.0, 84.0, 12, fg, true, label(kind))
     }
-    Desktop.box(-42.0, -14.0, 84.0, 28.0, 14.0, PANEL, 95)
-    let .Some(i) = w.aim.index else {
-        Desktop.text(-40.0, 0.0, 80.0, 12, INK, true, "Cancel")
-        let top = -panel_top(w, 28.0)
-        Desktop.box(-170.0, top, 340.0, 28.0, 14.0, PANEL, 96)
-        Desktop.text(-164.0, top + 14.0, 328.0, 12, INK, true, "Point at a section and release V · Esc cancels")
-        Desktop.show()
-        return
-    }
+    if std.os.target() != .MacOs { Desktop.box(-42.0, -14.0, 84.0, 28.0, 14.0, PANEL, 95) }
+}
+
+priv fn draw_card(w: Wheel, i: u64, accent: u32, previous: Option<Aim>) needs { Desktop } {
     let item = w.items[i]
     let recent = item.kind == .Recent
-    let row = w.aim.row + 1
+    let row = w.aim.row
     let count = item.preview.len()
-    let pill = if recent { "$row / $count" } else { label(item.kind) }
-    Desktop.text(-40.0, 0.0, 80.0, 12, INK, true, pill)
+    let pill = if recent { "${row + 1} / $count" } else { label(item.kind) }
     let height = card_height(item)
-    let top = -panel_top(w, height)
-    Desktop.box(-170.0, top, 340.0, height, 14.0, PANEL, 98)
-    let info = if recent { item.meta } else { "${label(item.kind)}   ·   ${item.meta}" }
-    Desktop.text(-154.0, top + 17.0, 308.0, 12, MUTED, false, info)
-    for n in 0..count {
-        let y = top + if recent { 39.0 + 22.0 * n.to_f64() } else { 44.0 + 18.0 * n.to_f64() }
-        let selected = recent && n == w.aim.row
-        if selected { Desktop.box(-162.0, y - 11.0, 324.0, 22.0, 6.0, accent, 100) }
-        let number = n + 1
-        let line = item.preview[n]
-        let fg: u32 = if selected && bright(accent) { 0x11131C } else { INK }
-        Desktop.text(-154.0, y, 308.0, 13, fg, false, if recent { "$number   $line" } else { line })
+    let top = panel_top(w, height)
+    if std.os.target() == .MacOs {
+        Desktop.highlight(i.to_i64(), pill)
+        if previous is .Some(old) {
+            if old.index == w.aim.index {
+                Desktop.select_row(row_offset(row))
+                return
+            }
+        }
+        Desktop.card(top, height, if recent { "" } else { pill }, item.meta)
+        if recent { Desktop.select_row(row_offset(row)) }
+    } else {
+        Desktop.text(-40.0, 0.0, 80.0, 12, INK, true, pill)
+        Desktop.box(-170.0, -top, 340.0, height, 14.0, PANEL, 98)
+        let info = if recent { item.meta } else { "$pill   ·   ${item.meta}" }
+        Desktop.text(-154.0, 17.0 - top, 308.0, 12, MUTED, false, info)
     }
-    Desktop.show()
+    for n in 0..count {
+        let offset = if recent { row_offset(n) } else { 44.0 + 18.0 * n.to_f64() }
+        if std.os.target() == .MacOs {
+            Desktop.line(offset, item.preview[n])
+        } else {
+            let y = offset - top
+            let selected = recent && n == row
+            if selected { Desktop.box(-162.0, y - ROW_HEIGHT / 2.0, 324.0, ROW_HEIGHT, 6.0, accent, 100) }
+            let fg: u32 = if selected && bright(accent) { 0x11131C } else { INK }
+            Desktop.text(-154.0, y, 308.0, 13, fg, false, item.preview[n])
+        }
+    }
 }
 
 priv fn bright(c: u32) -> bool {

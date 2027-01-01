@@ -312,6 +312,9 @@ static uint8_t smokeTest(CtrlWheel *controller) {
     if (!logo || [logo colorAtX:0 y:0].alphaComponent > 0.1 ||
         [logo colorAtX:logo.pixelsWide / 2 y:logo.pixelsHigh * 3 / 10].alphaComponent < 0.9) return 10;
     CWBoard = NSPasteboard.pasteboardWithUniqueName;
+    [CWBoard setString:@"previous" forType:NSPasteboardTypeString];
+    cw_event(session, CWTick, 0, 0, 0);
+    [CWBoard clearContents];
     NSString *original = @"Имя,Qty\nA,2";
     [CWBoard setString:original forType:NSPasteboardTypeString];
     [CWBoard setString:@"<b>test</b>" forType:NSPasteboardTypeHTML];
@@ -322,6 +325,9 @@ static uint8_t smokeTest(CtrlWheel *controller) {
     if (!cw_event(session, CWPress, 1, x, y)) return 4;
     cw_event(session, CWTick, 306, x, y);
     if (!CWCheckSurfaces(1)) return 5;
+    cw_event(session, CWTick, 310, x - 92, y);
+    cw_event(session, CWTick, 315, x, y - 215);
+    if (!CWCheckHistoryRow()) return 23;
     cw_event(session, CWTick, 325, x, y + 92);
     if (!CWCheckSurfaces(1)) return 14;
     cw_event(session, CWClick, 350, x, y + 92);
