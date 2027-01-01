@@ -27,7 +27,13 @@ else
     for arch in arm64 x86_64; do lipo -archs "$binary" | grep -qw "$arch"; done
 fi
 
-codesign --force --sign "${CODESIGN_IDENTITY:--}" --timestamp=none "$app"
+identity=${CODESIGN_IDENTITY:--}
+if [[ $identity == - ]]; then
+    echo "warning: ad-hoc signature; set CODESIGN_IDENTITY to a Developer ID for a distributable build" >&2
+    codesign --force --sign - --timestamp=none "$app"
+else
+    codesign --force --sign "$identity" --options runtime --timestamp "$app"
+fi
 codesign --verify --strict "$app"
 if [[ -d dist/CtrlWheel.app ]]; then mv dist/CtrlWheel.app "$work/old.app"; fi
 mv "$app" dist/CtrlWheel.app
