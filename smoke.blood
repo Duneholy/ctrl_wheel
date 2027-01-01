@@ -1,0 +1,65 @@
+namespace ctrlwheel
+
+// The Win32 and GTK fixtures intercept clipboard reads and pastes, but use
+// the same native windows, drawing and visibility checks as a real gesture.
+priv extern service Smoke {
+    fn visible() -> bool = "cw_smoke_visible"
+    fn pastes() -> u8 = "cw_smoke_pastes"
+}
+
+// Advance only on a quick paste followed by the table for "A,B\n1,2".
+// Keep a mismatch sticky so an extra paste cannot mask an earlier failure.
+@export("cw_smoke_paste")
+pub fn smoke_paste(count: u8, original: bool, text: [u8], html_len: u64, rtf_len: u64) -> u8 {
+    if count == 0 && original { return 1 }
+    if count == 1 && !original {
+        let expected = if std.os.windows() { "A\tB\r\n1\t2" } else { "A\tB\n1\t2" }
+        if std.bytes.eq(text, expected) && (!std.os.windows() || (html_len > 0 && rtf_len > 0)) { return 2 }
+    }
+    255
+}
+
+test "smoke checks reject extra pastes and malformed table output" {
+    let table = if std.os.windows() { "A\tB\r\n1\t2" } else { "A\tB\n1\t2" }
+    assert smoke_paste(0, true, "", 0, 0) == 1
+    assert smoke_paste(1, false, table, 1, 1) == 2
+    assert smoke_paste(1, false, "A,B\n1,2", 1, 1) == 255
+    assert smoke_paste(2, false, table, 1, 1) == 255
+    assert smoke_paste(255, true, "", 0, 0) == 255
+    assert smoke_paste(1, false, table, 1, 0) == (if std.os.windows() { 255 } else { 2 })
+}
+
+@export("cw_smoke_test")
+pub fn smoke_test(session: u64) -> u8 {
+    // AppKit runs its own integration test on a private pasteboard.
+    if std.os.target() == .MacOs { return 1 }
+    provide { Desktop, Smoke } {
+        let screen = Desktop.screen()
+        if screen.width < 360.0 || screen.height < 500.0 { return 2 }
+        let x = screen.x + screen.width / 2.0
+        let y = screen.y + screen.height / 2.0
+        if !input(session, .Press, 0, x, y) { return 3 }
+        let _ = input(session, .Release, 60, x, y)
+        if Smoke.pastes() != 1 || Smoke.visible() { return 4 }
+
+        let _ = input(session, .Press, 100, x, y)
+        let _ = input(session, .Tick, 410, x, y)
+        if !Smoke.visible() { return 5 }
+        let _ = input(session, .Tick, 425, x, y + 92.0)
+        let _ = input(session, .Release, 440, x, y + 92.0)
+        if Smoke.pastes() != 2 || Smoke.visible() { return 6 }
+
+        // Both releasing at the center and pressing Escape must cancel.
+        let _ = input(session, .Press, 500, x, y)
+        let _ = input(session, .Tick, 820, x, y)
+        let _ = input(session, .Release, 835, x, y)
+        let _ = input(session, .Press, 900, x, y)
+        let _ = input(session, .Tick, 1210, x, y)
+        let _ = input(session, .Escape, 1240, x, y + 92.0)
+        let _ = input(session, .Release, 1260, x, y + 92.0)
+        if Smoke.pastes() != 2 || Smoke.visible() { return 7 }
+
+        action(session, 1, 0)
+        if input(session, .Press, 1300, x, y) { 8 } else { 0 }
+    }
+}

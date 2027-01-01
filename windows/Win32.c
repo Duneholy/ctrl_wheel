@@ -7,13 +7,15 @@
 HWND host, overlay;
 uint64_t session;
 static HHOOK keyboard, mouse;
-static bool tracking, held, dialog, swallowEscape, swallowButton;
+static bool tracking, held, dialog, swallowEscape, swallowButton, visible;
 static HWND destination;
 static NOTIFYICONDATAW tray = {sizeof(tray)};
 static UINT taskbarCreated;
 static const wchar_t className[] = L"CtrlWheelHost";
 static volatile LONG generation, password;
 static HANDLE checkFocus;
+
+bool cw_smoke_visible(void) { return IsWindowVisible(overlay) != 0; }
 
 void cw_show(void) {
     render();
@@ -62,17 +64,13 @@ uint64_t cw_read_clipboard(uint8_t *buffer, size_t size) {
 }
 
 void cw_paste(bool original, const uint8_t *text, size_t length) {
-    if (testing) { testPaste(original, text, length); return; }
+    if (testing) { testPaste(original, text, length, 0, 0); return; }
     if (original && GetForegroundWindow() == destination && restoreClipboard()) sendPaste();
 }
 
 void cw_paste_formats(const uint8_t *text, size_t length, const uint8_t *html, size_t hlen,
                       const uint8_t *rtf, size_t rlen) {
-    if (testing) {
-        if (!hlen || !rlen) pastes = -100;
-        testPaste(false, text, length);
-        return;
-    }
+    if (testing) { testPaste(false, text, length, hlen, rlen); return; }
     if (GetForegroundWindow() != destination) return;
     if (writeFormats(text, length, html, hlen, rtf, rlen)) {
         if (GetForegroundWindow() != destination || !sendPaste()) restoreClipboard();
@@ -233,7 +231,7 @@ uint8_t cw_run(uint64_t handle, bool smoke) {
     overlay = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT,
         L"STATIC", NULL, WS_POPUP, 0, 0, Width, Height, NULL, NULL, exe, NULL);
     if (!host || !overlay) return 13;
-    if (smoke) return smokeTest(session);
+    if (smoke) return cw_smoke_test(session);
 
     tray.hWnd = host;
     tray.uID = 1;

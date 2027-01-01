@@ -93,8 +93,9 @@ void cw_text(double x, double y, double width, uint32_t size, uint32_t rgb, bool
     g_object_unref(layout);
 }
 
+bool cw_smoke_visible(void) { return gtk_widget_get_visible(overlay); }
+
 void cw_show(void) {
-    visible = true;
     if (!gtk_widget_is_composited(overlay)) {
         cairo_region_t *shape = gdk_cairo_region_create_from_surface(surface);
         gtk_widget_shape_combine_region(overlay, shape);
@@ -105,7 +106,6 @@ void cw_show(void) {
 }
 
 void cw_hide(void) {
-    visible = false;
     gtk_widget_hide(overlay);
     cw_begin(0, 0, NULL, 0, 0);
 }
@@ -171,7 +171,7 @@ static void grab(bool enable) {
 }
 
 void cw_paste(bool original, const uint8_t *text, size_t length) {
-    if (testing) { testPaste(original, text, length); return; }
+    if (testing) { testPaste(original, text, length, 0, 0); return; }
     finishPaste();
     if (!original) {
         backup = gtk_clipboard_wait_for_text(board);
@@ -383,7 +383,7 @@ uint8_t cw_run(uint64_t handle, bool smoke) {
     int status = 0;
     if (smoke) {
         popup(tray, 0, 0, NULL);
-        status = smokeTest(session);
+        status = cw_smoke_test(session);
     } else {
         g_signal_connect(board, "owner-change", G_CALLBACK(changed), NULL);
         XErrorHandler previous = XSetErrorHandler(grabError);
