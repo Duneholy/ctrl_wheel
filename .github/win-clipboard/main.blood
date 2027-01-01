@@ -1,0 +1,14 @@
+namespace ctrlwheel
+
+// Only this disposable CI executable may replace the system clipboard in tests.
+priv extern service WinClipboard {
+    fn check() = "cw_check_clipboard"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, WinClipboard } {
+        if std.sys.Env.var("GITHUB_ACTIONS") != .Some("true") { return 1 }
+        WinClipboard.check()
+        0
+    }
+}

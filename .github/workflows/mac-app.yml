@@ -48,11 +48,13 @@ jobs:
           New-Item -ItemType Directory -Force dist/windows
           blood --frozen build --release -o dist/windows/CtrlWheel.exe
       - name: Verify Win32 clipboard formats and restoration
-        shell: cmd
         run: |
-          cl /nologo /std:c11 /utf-8 /Fe:dist/check.exe .github/test-windows.c windows/Clipboard.c user32.lib ole32.lib gdi32.lib
-          if errorlevel 1 exit /b 1
-          dist\check.exe
+          Copy-Item .github/win-clipboard "$env:RUNNER_TEMP/check" -Recurse
+          Copy-Item clipboard.blood, windows, native "$env:RUNNER_TEMP/check" -Recurse
+          Set-Location "$env:RUNNER_TEMP/check"
+          blood build --release -o check.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\check.exe
       - name: Test the packaged Windows application
         run: |
           $exe = Get-Item dist/windows/CtrlWheel.exe

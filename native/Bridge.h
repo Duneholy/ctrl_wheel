@@ -11,6 +11,13 @@ bool cw_event(uint64_t session, CWEvent event, uint64_t now, double x, double y)
 void cw_menu(uint64_t session, const CWMenuStatus *status);
 void cw_action(uint64_t session, uint64_t tag, uint64_t value);
 
+// Zero-initialized, owned by the platform clipboard on the event thread.
+typedef struct { uint64_t observed, temporary; bool seen, pending; } CWClipboard;
+bool cw_clipboard_due(const CWClipboard *state, uint64_t revision);
+bool cw_clipboard_observe(CWClipboard *state, uint64_t revision);
+void cw_clipboard_stage(CWClipboard *state, uint64_t revision);
+bool cw_clipboard_finish(CWClipboard *state, uint64_t revision, bool owner);
+
 #if !defined(__APPLE__)
 typedef struct { double x, y, width, height; } CWRect;
 enum { Width = 360, Height = 856, MidX = Width / 2, MidY = Height / 2 };

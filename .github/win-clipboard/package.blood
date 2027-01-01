@@ -1,0 +1,12 @@
+Package {
+    name: "ctrlwheel"
+    entry: "ctrlwheel.main"
+    version: "0.0.0"
+    ffi: Ffi {
+        symbols: ["cw_*"]
+        windows: Link {
+            c_sources: ["check.c", "windows/Clipboard.c"]
+            libs: ["user32", "ole32", "gdi32"]
+        }
+    }
+}

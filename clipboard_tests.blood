@@ -1,0 +1,27 @@
+namespace ctrlwheel
+
+test "polling ignores temporary data and the restored clipboard" {
+    let board = Clipboard {}
+    assert clipboard_due(board, 0)
+    assert clipboard_observe(mut board, 0)
+    assert !clipboard_due(board, 0) && clipboard_observe(mut board, 0)
+    clipboard_stage(mut board, 1)
+    assert !clipboard_due(board, 1) && !clipboard_observe(mut board, 1)
+    assert clipboard_finish(mut board, 1, true)
+    assert !clipboard_finish(mut board, 1, true)
+    assert clipboard_observe(mut board, 2)
+    assert !clipboard_due(board, 2) && clipboard_due(board, 3)
+}
+
+test "a newer revision or a lost owner invalidates the paste backup" {
+    let board = Clipboard {}
+    clipboard_stage(mut board, 4294967295)
+    assert clipboard_due(board, 0)
+    assert !clipboard_finish(mut board, 0, true)
+    assert clipboard_due(board, 0)
+    assert clipboard_observe(mut board, 0)
+    clipboard_stage(mut board, 1)
+    assert !clipboard_finish(mut board, 1, false)
+    assert !clipboard_finish(mut board, 1, true)
+    assert clipboard_due(board, 1)
+}

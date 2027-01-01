@@ -1,0 +1,40 @@
+namespace ctrlwheel
+
+// AppKit and Win32 expose a clipboard revision. The OS owns the payloads,
+// Blood tracks the revisions. Zero is a valid revision, including after wrap.
+@repr(C) @derive(Copy)
+pub struct Clipboard {
+    observed: u64 = 0
+    temporary: u64 = 0
+    seen: bool = false
+    pending: bool = false
+}
+
+@export("cw_clipboard_due")
+pub fn clipboard_due(state: Clipboard, revision: u64) -> bool {
+    (!state.seen || revision != state.observed) && (!state.pending || revision != state.temporary)
+}
+
+// Explicit reads may revisit the same copy, but never remember our own paste.
+@export("cw_clipboard_observe")
+pub fn clipboard_observe(mut state: Clipboard, revision: u64) -> bool {
+    if state.pending && revision == state.temporary { return false }
+    state.observed = revision
+    state.seen = true
+    true
+}
+
+@export("cw_clipboard_stage")
+pub fn clipboard_stage(mut state: Clipboard, revision: u64) {
+    state.temporary = revision
+    state.pending = true
+}
+
+// Consume the backup once. A new copy wins even if the owner stayed the same.
+// A busy clipboard must be retried before calling this.
+@export("cw_clipboard_finish")
+pub fn clipboard_finish(mut state: Clipboard, revision: u64, owner: bool) -> bool {
+    if !state.pending { return false }
+    state.pending = false
+    owner && revision == state.temporary
+}

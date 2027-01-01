@@ -4,7 +4,7 @@
 typedef struct { UINT format; HANDLE data; } Format;
 static Format *saved;
 static size_t count;
-static DWORD observed, temporary;
+static CWClipboard state;
 static const wchar_t *markers[] = {
     L"ExcludeClipboardContentFromMonitorProcessing", L"CanIncludeInClipboardHistory", L"CanUploadToCloudClipboard"
 };
@@ -27,7 +27,6 @@ static void clearBackup(void) {
     free(saved);
     saved = NULL;
     count = 0;
-    temporary = 0;
 }
 
 static bool put(UINT format, const void *bytes, size_t length, size_t terminator) {
@@ -48,22 +47,29 @@ static void markPrivate(void) {
 }
 
 bool cw_clipboard_changed(void) {
-    DWORD now = GetClipboardSequenceNumber();
-    return now != observed && now != temporary;
+    return cw_clipboard_due(&state, GetClipboardSequenceNumber());
 }
 
 bool restoreClipboard(void) {
     if (!saved) return true;
     if (!OpenClipboard(host)) return false;
-    if (GetClipboardSequenceNumber() == temporary && GetClipboardOwner() == host) {
-        EmptyClipboard();
+    DWORD revision = GetClipboardSequenceNumber();
+    bool restore = cw_clipboard_finish(&state, revision, GetClipboardOwner() == host);
+    if (restore) {
+        if (!EmptyClipboard()) {
+            // Leave the timer and backup intact for another attempt.
+            cw_clipboard_stage(&state, revision);
+            CloseClipboard();
+            return false;
+        }
         for (size_t i = 0; i < count; i++) {
             if (SetClipboardData(saved[i].format, saved[i].data)) saved[i].data = NULL;
         }
         markPrivate();
     }
     CloseClipboard();
-    if (GetClipboardOwner() == host) observed = GetClipboardSequenceNumber();
+    revision = GetClipboardSequenceNumber();
+    if (restore && GetClipboardOwner() == host) cw_clipboard_observe(&state, revision);
     clearBackup();
     KillTimer(host, Restore);
     return true;
@@ -79,7 +85,7 @@ uint64_t readText(uint8_t *buffer, size_t size) {
         return n;
     }
     if (!restoreClipboard() || !OpenClipboard(host)) return 0;
-    observed = GetClipboardSequenceNumber();
+    cw_clipboard_observe(&state, GetClipboardSequenceNumber());
     n = 0;
     HANDLE data = GetClipboardData(CF_UNICODETEXT);
     wchar_t *text = data ? GlobalLock(data) : NULL;
@@ -135,8 +141,15 @@ bool writeFormats(const uint8_t *text, size_t length, const uint8_t *html, size_
     // Closing a Unicode clipboard may synthesize additional Windows formats
     // and advance the sequence. Record the final number, then recheck the owner.
     CloseClipboard();
-    temporary = GetClipboardSequenceNumber();
-    SetTimer(host, Restore, 700, NULL);
-    if (!ok) restoreClipboard();
-    return ok;
+    DWORD revision = GetClipboardSequenceNumber();
+    if (GetClipboardOwner() != host) {
+        clearBackup();
+        return false;
+    }
+    cw_clipboard_stage(&state, revision);
+    if (!SetTimer(host, Restore, 700, NULL) || !ok) {
+        restoreClipboard();
+        return false;
+    }
+    return true;
 }
