@@ -1,14 +1,14 @@
 Package {
     name: "ctrlwheel"
     entry: "ctrlwheel.main"
-    version: "1.6.0"
+    version: "1.6.1"
     toolchain: "0.0.26"
     windows: Windows {
         icon: "windows/CtrlWheel.ico"
         product: "CtrlWheel"
         description: "CtrlWheel paste menu"
         company: "Yury Mikhno"
-        copyright: "Copyright 2026 Yury Mikhno"
+        copyright: "Copyright 2027 Yury Mikhno"
     }
     ffi: Ffi {
         symbols: ["cw_*"]

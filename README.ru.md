@@ -20,13 +20,15 @@
 
 ## Скачать
 
-| Платформа | CtrlWheel 1.6.0 | Размер загрузки |
+| Платформа | CtrlWheel 1.6.1 | Размер загрузки |
 | --- | --- | ---: |
-| macOS 15 и новее · Apple Silicon и Intel | [Универсальный DMG](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.6.0/CtrlWheel-1.6.0.dmg) | ≈1,8 МБ |
-| Windows 10 и 11 · x64 | [CtrlWheel.exe](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.6.0/CtrlWheel.exe) | ≈1,3 МБ |
-| Linux · x64 · X11 | [Архив для Linux](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.6.0/CtrlWheel-1.6.0-linux.tar.gz) | ≈0,6 МБ |
+| macOS 15 и новее · Apple Silicon и Intel | [Универсальный DMG](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.6.1/CtrlWheel-1.6.1.dmg) | ≈1,8 МБ |
+| Windows 10 и 11 · x64 | [CtrlWheel.exe](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.6.1/CtrlWheel.exe) | ≈1,3 МБ |
+| Linux · x64 · X11 | [Архив для Linux](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.6.1/CtrlWheel-1.6.1-linux.tar.gz) | ≈0,6 МБ |
 
-[Что нового в релизе](https://github.com/Duneholy/ctrl_wheel/releases/tag/v1.6.0) · [Контрольные суммы SHA-256](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.6.0/SHA256SUMS.txt)
+[Что нового в релизе](https://github.com/Duneholy/ctrl_wheel/releases/tag/v1.6.1) · [Контрольные суммы SHA-256](https://github.com/Duneholy/ctrl_wheel/releases/download/v1.6.1/SHA256SUMS.txt)
+
+В версии 1.6.1 быстрее строится превью и преобразуются в таблицу большие фрагменты текста. Поддерживаются переносы строк внутри полей CSV в кавычках.
 
 ## Как пользоваться
 
@@ -67,8 +69,8 @@
 
 ```sh
 sudo apt install libgtk-3-0t64 libxtst6
-tar -xzf CtrlWheel-1.6.0-linux.tar.gz
-cd CtrlWheel-1.6.0-linux
+tar -xzf CtrlWheel-1.6.1-linux.tar.gz
+cd CtrlWheel-1.6.1-linux
 ./CtrlWheel
 ```
 
@@ -138,7 +140,7 @@ Start-Process .\CtrlWheel.exe -ArgumentList '--smoke-test' -Wait -PassThru
 sudo apt install build-essential clang pkg-config libgtk-3-dev libxtst-dev
 blood pkg fetch
 linux/build.sh
-dist/CtrlWheel-1.6.0-linux/CtrlWheel --smoke-test
+dist/CtrlWheel-1.6.1-linux/CtrlWheel --smoke-test
 ```
 
-[MIT](LICENSE) © 2026 Yury Mikhno
+[MIT](LICENSE) © 2027 Yury Mikhno
