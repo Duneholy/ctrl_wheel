@@ -97,7 +97,9 @@ With **Match Active Window** enabled, opening the wheel requests a single 48 × 
 
 ## Build from source
 
-[Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) builds all three apps from [the same entry point](main.blood). The shared code handles gestures, text conversion, history, settings, menus and preview placement. The platform adapters connect it to [AppKit](mac/), [Win32](windows/) and [GTK 3 with X11](linux/).
+[Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) builds all three apps from [the same entry point](main.blood). Blood handles gestures, text conversion, history, settings, menus and [wheel layout](wheel.blood). It also [checks clipboard revisions](clipboard.blood) on macOS and Windows and [composites Windows overlay pixels](raster.blood). The adapters connect the core to [AppKit](mac/), [Win32](windows/) and [GTK 3 with X11](linux/), where clipboard ownership comes from GTK events.
+
+Run `blood --frozen bench` after fetching dependencies to measure preview generation, CSV conversion and Windows rich text formatting. The [benchmarks](bench.blood) use synthetic inputs of 5,000 lines and never read your clipboard.
 
 ### macOS build
 
