@@ -1,0 +1,26 @@
+namespace ctrlwheel
+
+test "rich table preserves empty cells and measures each column by character count" {
+    let wide = "字".repeat(45)
+    let table = windows_formats(.Table, "first\tsecond\tthird\n\tКириллица\t$wide\nA\tB\t")
+    assert table.html.contains("<tr><td></td><td>Кириллица</td><td>$wide</td></tr>")
+    assert table.html.contains("<tr><td>A</td><td>B</td><td></td></tr>")
+    // Minimum 900, nine letters at 110 plus 300, then the 4500 maximum.
+    assert table.rtf.count("\\cellx900\\cellx2190\\cellx6690") == 3
+    assert table.rtf.count("\\b0\\cell ") == 9
+}
+
+test "ragged rows suppress both rich formats" {
+    for text in ["A\tB\nx", "A\tB\nx\ty\t"] {
+        let table = windows_formats(.Table, text)
+        assert table.html.is_empty() && table.rtf.is_empty()
+    }
+}
+
+test "rich formats escape only their own control characters" {
+    let table = windows_formats(.Table, "A\tB\n\\{🐈}\tx<>a&&字>")
+    assert table.html.contains("<td>\\{🐈}</td><td>x&lt;&gt;a&amp;&amp;字&gt;</td>")
+    assert table.rtf.contains(r"\\\{\u-10179?\u-9208?\}")
+    let list = windows_formats(.List, "• <текст>\r\nB & C\n• ")
+    assert list.html.contains("<ul><li>&lt;текст&gt;</li><li>B &amp; C</li><li></li></ul>")
+}

@@ -21,31 +21,43 @@ priv fn cf_html(fragment: str) -> str {
     "$header$pre$fragment$post"
 }
 
-priv fn escape_html(text: str) -> str {
-    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+// Escape text nodes directly into the fragment, keeping ordinary UTF-8 runs intact.
+priv fn append_html(mut out: str, text: str) {
+    let start: u64 = 0
+    while start < text.len() {
+        let end = std.bytes.find_byte3(text, start, text.len(), '&', '<', '>')
+        out.push(text[start..end])
+        if end == text.len() { break }
+        out.push(match text.byte(end) { '&' => "&amp;", '<' => "&lt;", _ => "&gt;" })
+        start = end + 1
+    }
 }
 
 // RTF encodes each UTF-16 code unit as a signed decimal number.
-priv fn rtf_unit(unit: u32) -> str {
-    let signed = if unit > 32767 { unit.to_i64() - 65536 } else { unit.to_i64() }
-    "\\u$signed?"
-}
-
-priv fn rtf_cell(cell: str) -> str {
-    let s = ""
-    for c in cell.chars() {
-        if c < 128 {
-            if c == '\\' || c == '{' || c == '}' { s.push("\\") }
-            std.text.push_scalar(mut s, c)
-        } else if c < 65536 {
-            s.push(rtf_unit(c))
+priv fn append_rtf(mut out: str, cell: str, mut units: Vec<u16>) {
+    if cell.is_ascii() && std.bytes.find_byte3(cell, 0, cell.len(), '\\', '{', '}') == cell.len() {
+        out.push(cell)
+        return
+    }
+    units.clear()
+    std.utf16.utf8_to_utf16_into(cell, mut units)
+    for u in units {
+        if u < 128 {
+            if u == '\\' || u == '{' || u == '}' { out.push("\\") }
+            out.push_byte(u.to_u8())
         } else {
-            let code = c - 65536
-            s.push(rtf_unit(55296 + code / 1024))
-            s.push(rtf_unit(56320 + code % 1024))
+            out.push("\\u")
+            out.push_i64(if u > 32767 { u.to_i64() - 65536 } else { u.to_i64() })
+            out.push("?")
         }
     }
-    s
+}
+
+priv fn next_tsv_cell(row: str, mut start: u64) -> view str from { row } {
+    let end = row.find_byte_in(start, row.len(), '\t')
+    let cell: view str = row[start..end]
+    start = end + 1
+    cell
 }
 
 priv struct Formats { html: str = "", rtf: str = "" }
@@ -53,24 +65,25 @@ priv struct Formats { html: str = "", rtf: str = "" }
 priv fn windows_formats(kind: Kind, text: str) -> Formats {
     if kind == .List {
         let html = "<ul>"
-        for line in text.lines() {
-            let entry = line.strip_prefix("• ") ?? line.clone()
-            html.push("<li>${escape_html(entry)}</li>")
+        for line in text.lines_views() {
+            let start: u64 = if line.starts_with("• ") { "• ".len() } else { 0 }
+            html.push("<li>")
+            append_html(mut html, line[start..line.len()])
+            html.push("</li>")
         }
         html.push("</ul>")
         return Formats { html: cf_html(html) }
     }
     if kind != .Table || text.is_empty() { return Formats {} }
-    let html = "<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\">"
-    let rtf = "{\\rtf1\\ansi\\uc1 "
-    let rows = text.lines()
-    let columns = rows[0].split("\t").len()
+    let rows = text.lines_views()
+    let columns = rows[0].count("\t") + 1
     let widths: Vec<u64> = Vec.filled(columns, 900)
     for row in rows {
-        let fields = row.split("\t")
-        if fields.len() != columns { return Formats {} }
+        if row.count("\t") + 1 != columns { return Formats {} }
+        let start: u64 = 0
         for i in 0..columns {
-            widths[i] = std.num.clamp(fields[i].char_count() * 110 + 300, widths[i], 4500)
+            let cell = next_tsv_cell(row, mut start)
+            widths[i] = std.num.clamp(cell.char_count() * 110 + 300, widths[i], 4500)
         }
     }
     let bounds = "\\trowd\\trgaph80"
@@ -79,15 +92,22 @@ priv fn windows_formats(kind: Kind, text: str) -> Formats {
         x += width
         bounds.push("\\cellx$x")
     }
+    let html = "<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\">"
+    let rtf = "{\\rtf1\\ansi\\uc1 "
+    let units: Vec<u16> = []
     for i in 0..rows.len() {
-        let tag = if i == 0 { "th" } else { "td" }
+        let row = rows[i]
         html.push("<tr>")
         rtf.push(bounds)
-        for cell in rows[i].split("\t") {
-            html.push("<$tag>${escape_html(cell)}</$tag>")
+        let start: u64 = 0
+        for _ in 0..columns {
+            let cell = next_tsv_cell(row, mut start)
+            html.push(if i == 0 { "<th>" } else { "<td>" })
+            append_html(mut html, cell)
+            html.push(if i == 0 { "</th>" } else { "</td>" })
             rtf.push("\\pard\\intbl ")
             if i == 0 { rtf.push("\\b ") }
-            rtf.push(rtf_cell(cell))
+            append_rtf(mut rtf, cell, mut units)
             rtf.push("\\b0\\cell ")
         }
         html.push("</tr>")
