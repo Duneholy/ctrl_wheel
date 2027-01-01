@@ -1,0 +1,81 @@
+namespace ctrlwheel
+
+// UpdateLayeredWindow expects premultiplied BGRA. Composite straight RGB
+// over a premultiplied destination, rounding down per channel.
+priv fn blend(pixel: u32, rgb: u32, alpha: u8) -> u32 {
+    let a = alpha.to_u32()
+    let inv = 255 - a
+    let b = ((rgb & 255) * a + (pixel & 255) * inv) / 255
+    let g = (((rgb >> 8) & 255) * a + ((pixel >> 8) & 255) * inv) / 255
+    let r = (((rgb >> 16) & 255) * a + ((pixel >> 16) & 255) * inv) / 255
+    ((a + (pixel >> 24) * inv / 255) << 24) | (r << 16) | (g << 8) | b
+}
+
+@export("cw_raster_box")
+pub fn raster_box(mut pixels: [u32], width: u64, bounds: Rect, radius: f64, rgb: u32, percent: u64) {
+    if width == 0 || pixels.len() % width != 0 || percent == 0 || percent > 100 { return }
+    let height = pixels.len() / width
+    if !(radius >= 0.0 && radius * 2.0 <= std.f64.min(bounds.width, bounds.height)) { return }
+    let right = bounds.x + bounds.width
+    let bottom = bounds.y + bounds.height
+    if !(bounds.x < width.to_f64() && right > 0.0 && bounds.y < height.to_f64() && bottom > 0.0) { return }
+    let x0 = std.f64.clamp(bounds.x, 0.0, width.to_f64()).to_u64()
+    let x1 = std.f64.clamp(std.f64.ceil(right), 0.0, width.to_f64()).to_u64()
+    let y0 = std.f64.clamp(bounds.y, 0.0, height.to_f64()).to_u64()
+    let y1 = std.f64.clamp(std.f64.ceil(bottom), 0.0, height.to_f64()).to_u64()
+    let alpha = (percent * 255 / 100).to_u8()
+    let fill = blend(0, rgb, alpha)
+    // Find the fully covered span once per row. Only the antialiasing band
+    // needs a distance and an alpha calculation for each pixel.
+    let inner = radius - 0.5
+    let outer = radius + 0.5
+    for y in y0..y1 {
+        let cy = y.to_f64() + 0.5
+        let dy = std.f64.max(0.0, std.f64.max(bounds.y + radius - cy, cy - bottom + radius))
+        let first = x1
+        let last = x0
+        if dy <= inner {
+            let reach = std.f64.sqrt(inner * inner - dy * dy)
+            first = std.f64.ceil(std.f64.clamp(bounds.x + radius - reach - 0.5, 0.0, width.to_f64())).to_u64()
+            last = std.f64.floor(std.f64.clamp(right - radius + reach + 0.5, 0.0, width.to_f64())).to_u64()
+        }
+        let row = y * width
+        for x in x0..x1 {
+            let at = row + x
+            if first <= x && x < last {
+                pixels[at] = if alpha == 255 || pixels[at] == 0 { fill } else { blend(pixels[at], rgb, alpha) }
+                continue
+            }
+            let cx = x.to_f64() + 0.5
+            let dx = std.f64.max(0.0, std.f64.max(bounds.x + radius - cx, cx - right + radius))
+            let squared = dx * dx + dy * dy
+            if squared < outer * outer {
+                let coverage = outer - std.f64.sqrt(squared)
+                let edge = ((percent * 255).to_f64() * coverage / 100.0).to_u8()
+                pixels[at] = blend(pixels[at], rgb, edge)
+            }
+        }
+    }
+}
+
+// GDI draws white on black, so the low byte gives the glyph coverage.
+@export("cw_raster_text")
+pub fn raster_text(mut pixels: [u32], width: u64, x: i32, y: i32, mask: [u32], stride: u64, rgb: u32) {
+    if width == 0 || stride == 0 || pixels.len() % width != 0 || mask.len() % stride != 0 { return }
+    let left = x.to_i64()
+    let top = y.to_i64()
+    let x0 = std.num.max(0, left)
+    let x1 = std.num.min(width.to_i64(), left + stride.to_i64())
+    let y0 = std.num.max(0, top)
+    let y1 = std.num.min((pixels.len() / width).to_i64(), top + (mask.len() / stride).to_i64())
+    for row in y0..y1 {
+        let dst = row.to_u64() * width
+        let src = (row - top).to_u64() * stride
+        for col in x0..x1 {
+            let a = mask[src + (col - left).to_u64()] & 255
+            if a == 0 { continue }
+            let at = dst + col.to_u64()
+            pixels[at] = blend(pixels[at], rgb, a.to_u8())
+        }
+    }
+}

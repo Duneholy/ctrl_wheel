@@ -1,12 +1,15 @@
 #include "Host.h"
-#include <math.h>
+
+// One call per shape or glyph mask, directly on the top-down GDI bitmaps.
+void cw_raster_box(uint32_t *pixels, size_t count, uint64_t width, const CWRect *bounds,
+                   double radius, uint32_t rgb, uint64_t percent);
+void cw_raster_text(uint32_t *pixels, size_t count, uint64_t width, int32_t x, int32_t y,
+                    const uint32_t *mask, size_t length, uint64_t stride, uint32_t rgb);
 
 static HDC dc;
 static HBITMAP image, original;
 static uint32_t *pixels;
 static POINT origin;
-static double scale = 1;
-static int width, height;
 
 CWRect cw_screen(void) {
     POINT pt;
@@ -15,7 +18,7 @@ CWRect cw_screen(void) {
     MONITORINFO info = {sizeof(info)};
     GetMonitorInfoW(display, &info);
     RECT r = info.rcWork;
-    return (CWRect){r.left / scale, -r.bottom / scale, (r.right - r.left) / scale, (r.bottom - r.top) / scale};
+    return (CWRect){r.left, -r.bottom, r.right - r.left, r.bottom - r.top};
 }
 
 void endDrawing(void) {
@@ -27,40 +30,21 @@ void endDrawing(void) {
 }
 
 void cw_begin(double x, double y, const uint8_t *accent, size_t length, uint64_t opacity) {
-    width = (int)(Width * scale);
-    height = (int)(Height * scale);
-    origin = (POINT){(int)((x - MidX) * scale), (int)((-y - MidY) * scale)};
+    origin = (POINT){(int)(x - MidX), (int)(-y - MidY)};
     if (!image) {
         dc = CreateCompatibleDC(NULL);
-        BITMAPINFO info = {.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB}};
+        if (!dc) return;
+        BITMAPINFO info = {.bmiHeader = {sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB}};
         image = CreateDIBSection(dc, &info, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
         if (!image) { endDrawing(); return; }
         original = SelectObject(dc, image);
     }
-    memset(pixels, 0, width * height * sizeof(uint32_t));
-}
-
-// UpdateLayeredWindow consumes premultiplied BGRA, including at rounded edges.
-static void blend(uint32_t *pixel, uint32_t rgb, unsigned a) {
-    uint32_t p = *pixel, inv = 255 - a;
-    unsigned b = ((rgb & 255) * a + (p & 255) * inv) / 255;
-    unsigned g = (((rgb >> 8) & 255) * a + ((p >> 8) & 255) * inv) / 255;
-    unsigned r = (((rgb >> 16) & 255) * a + ((p >> 16) & 255) * inv) / 255;
-    *pixel = ((a + (p >> 24) * inv / 255) << 24) | (r << 16) | (g << 8) | b;
+    memset(pixels, 0, Width * Height * sizeof(uint32_t));
 }
 
 void cw_box(double x, double y, double w, double h, double radius, uint32_t rgb, uint64_t alpha) {
-    if (!pixels) return;
-    double left = (MidX + x) * scale, top = (MidY + y) * scale;
-    double right = left + w * scale, bottom = top + h * scale, r = radius * scale;
-    for (int j = max((int)top, 0); j < min((int)ceil(bottom), height); j++) {
-        double dy = fmax(0, fmax(top + r - j - .5, j + .5 - bottom + r));
-        for (int i = max((int)left, 0); i < min((int)ceil(right), width); i++) {
-            double dx = fmax(0, fmax(left + r - i - .5, i + .5 - right + r));
-            double coverage = fmin(1, fmax(0, r + .5 - sqrt(dx * dx + dy * dy)));
-            blend(pixels + j * width + i, rgb, (unsigned)(alpha * 255 * coverage / 100));
-        }
-    }
+    CWRect bounds = {MidX + x, MidY + y, w, h};
+    if (pixels) cw_raster_box(pixels, Width * Height, Width, &bounds, radius, rgb, alpha);
 }
 
 void cw_text(double x, double y, double w, uint32_t size, uint32_t rgb, bool center,
@@ -68,15 +52,16 @@ void cw_text(double x, double y, double w, uint32_t size, uint32_t rgb, bool cen
     if (!pixels) return;
     wchar_t *text = wide(bytes, length);
     if (!text) return;
-    int x0 = (int)((MidX + x) * scale), y0 = (int)((MidY + y) * scale);
-    int tw = (int)(w * scale), th = (int)((size + 8) * scale);
+    int x0 = (int)(MidX + x), y0 = (int)(MidY + y);
+    int tw = (int)w, th = (int)size + 8;
     HDC mask = CreateCompatibleDC(dc);
+    if (!mask) { free(text); return; }
     BITMAPINFO info = {.bmiHeader = {sizeof(BITMAPINFOHEADER), tw, -th, 1, 32, BI_RGB}};
     uint32_t *bits = NULL;
     HBITMAP bmp = CreateDIBSection(mask, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
     if (!bmp) { DeleteDC(mask); free(text); return; }
     HGDIOBJ old = SelectObject(mask, bmp);
-    HFONT font = CreateFontW(-(int)(size * scale), 0, 0, 0, center ? FW_SEMIBOLD : FW_NORMAL,
+    HFONT font = CreateFontW(-(int)size, 0, 0, 0, center ? FW_SEMIBOLD : FW_NORMAL,
         FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0,
         size > 16 && text[0] > 127 ? L"Segoe UI Symbol" : L"Segoe UI");
     HGDIOBJ prev = SelectObject(mask, font);
@@ -86,15 +71,7 @@ void cw_text(double x, double y, double w, uint32_t size, uint32_t rgb, bool cen
     DrawTextW(mask, text, -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX |
               (center ? DT_CENTER : DT_LEFT));
     GdiFlush();
-    for (int j = 0; j < th; j++) {
-        int row = y0 - th / 2 + j;
-        if (row < 0 || row >= height) continue;
-        for (int i = 0; i < tw; i++) {
-            int col = x0 + i;
-            unsigned a = bits[j * tw + i] & 255;
-            if (a && col >= 0 && col < width) blend(pixels + row * width + col, rgb, a);
-        }
-    }
+    cw_raster_text(pixels, Width * Height, Width, x0, y0 - th / 2, bits, (size_t)tw * th, tw, rgb);
     SelectObject(mask, prev);
     SelectObject(mask, old);
     DeleteObject(font);
@@ -105,7 +82,7 @@ void cw_text(double x, double y, double w, uint32_t size, uint32_t rgb, bool cen
 
 void render(void) {
     if (!pixels) return;
-    SIZE bounds = {width, height};
+    SIZE bounds = {Width, Height};
     POINT source = {0,0};
     BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     UpdateLayeredWindow(overlay, NULL, &origin, &bounds, dc, &source, 0, &blend, ULW_ALPHA);

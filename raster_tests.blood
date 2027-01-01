@@ -1,0 +1,38 @@
+namespace ctrlwheel
+
+test "clipped fills composite premultiplied colors without touching adjacent rows" {
+    let pixels: Vec<u32> = Vec.filled(6, 0)
+    let red = Rect { x: -1.0, y: -1.0, width: 3.0, height: 2.0 }
+    let blue = Rect { x: 1.0, y: 0.0, width: 3.0, height: 3.0 }
+    raster_box(mut pixels, 3, red, 0.5, 0xFF0000, 50)
+    raster_box(mut pixels, 3, blue, 0.5, 0x0000FF, 50)
+    assert pixels == [0x7F7F0000, 0xBE3F007F, 0x7F00007F, 0, 0x7F00007F, 0x7F00007F]
+}
+
+test "a circular button has transparent corners and antialiased edges" {
+    let pixels: Vec<u32> = Vec.filled(36, 0)
+    let button = Rect { x: 0.0, y: 0.0, width: 6.0, height: 6.0 }
+    raster_box(mut pixels, 6, button, 3.0, 0xFFFFFF, 100)
+    assert pixels[0] == 0 && pixels[35] == 0
+    assert pixels[1] == 0x95959595 && pixels[34] == pixels[1]
+    assert pixels[14] == 0xFFFFFFFF && pixels[15] == pixels[14]
+}
+
+test "clipped glyphs keep the source stride and use only the low byte" {
+    let pixels: Vec<u32> = Vec.filled(4, 0xFF0000FF)
+    let mask: Vec<u32> = [0, 0, 0, 0, 0, 0xFFFFFF00, 128, 0, 0, 255, 64, 0]
+    raster_text(mut pixels, 2, -1, -1, mask, 4, 0x00FF00)
+    assert pixels == [0xFF0000FF, 0xFF00807F, 0xFF00FF00, 0xFF0040BF]
+}
+
+test "malformed bitmaps and invalid geometry leave the destination untouched" {
+    let pixels: Vec<u32> = Vec.filled(4, 0)
+    let box = Rect { x: 0.0, y: 0.0, width: 2.0, height: 2.0 }
+    raster_box(mut pixels, 3, box, 1.0, 0xFFFFFF, 100)
+    raster_box(mut pixels, 2, box, 1.5, 0xFFFFFF, 100)
+    raster_box(mut pixels, 2, box, 1.0, 0xFFFFFF, 101)
+    let mask: Vec<u32> = [255, 255, 255]
+    raster_text(mut pixels, 2, 0, 0, mask, 0, 0xFFFFFF)
+    raster_text(mut pixels, 2, 0, 0, mask, 2, 0xFFFFFF)
+    assert pixels == [0, 0, 0, 0]
+}
