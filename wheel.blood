@@ -28,39 +28,51 @@ priv struct Section {
     preview: Vec<str>
 }
 
-priv fn section(kind: Kind, move text: str) -> Section {
-    let lines = normalized(text).lines()
-    let count = lines.len()
-    let meta = match kind {
-        .Table => {
-            let cols = lines[0].split("\t").len()
-            "$count rows × $cols columns"
-        }
-        .List => if count == 1 { "1 item" } else { "$count items" }
-        .Plain => "${text.char_count()} characters, no formatting"
-        .Recent => ""
+// Only materialize the rows the preview can display. Counting rows and
+// columns doesn't require splitting the entire formatted text into cells.
+priv fn preview(text: str, limit: u64) -> Vec<str> {
+    let rows: Vec<str> = Vec.with_capacity(limit)
+    let start: u64 = 0
+    while start < text.len() && rows.len() < limit {
+        let end = text.find_byte_in(start, text.len(), '\n')
+        let line = prefix(text[start..end], 150).to_owned()
+        if line.contains("\t") { line = line.replace("\t", "    ") }
+        rows.push(move line)
+        start = end + 1
     }
-    let limit: u64 = if kind == .Table { 6 } else { 8 }
-    let preview: Vec<str> = []
-    for i in 0..std.num.min(count, limit) {
-        preview.push(prefix(lines[i], 150).replace("\t", "    "))
-    }
-    Section { kind, text, meta, preview }
+    rows
 }
 
-priv fn sections(text: str, prefs: Settings, history: Vec<str>, r: Rules) -> Vec<Section> {
+priv fn prepare_sections(text: str, prefs: Settings, mut history: Vec<str>, r: Rules) -> Vec<Section> {
+    with_lf(text) { lf =>
+        if prefs.recent { remember_lf(mut history, lf) }
+        sections_from(text, lf, prefs, history, r)
+    }
+}
+
+priv fn sections_from(original: str, text: str, prefs: Settings, history: Vec<str>, r: Rules) -> Vec<Section> {
     let items: Vec<Section> = []
     if !text.trim_view().is_empty() {
-        let lines = normalized(text).lines().filter { line => !line.trim_view().is_empty() }
         if prefs.table {
-            if as_table(lines, r.columns) is .Some(table) {
-                items.push(section(.Table, move table))
+            if as_table(text, r.columns) is .Some(table) {
+                let rows = std.bytes.count_byte(table, '\n') + 1
+                let first = table.find_byte_in(0, table.len(), '\n')
+                let cols = std.bytes.count_byte(table[0..first], '\t') + 1
+                let meta = "$rows rows × $cols columns"
+                items.push(Section { kind: .Table, preview: preview(table, 6), meta, text: table })
             }
         }
-        if prefs.plain { items.push(section(.Plain, text.clone())) }
+        if prefs.plain {
+            let meta = "${original.char_count()} characters, no formatting"
+            items.push(Section { kind: .Plain, preview: preview(text, 8), meta, text: original.clone() })
+        }
         if prefs.list {
-            let list = as_list(lines, r.marker)
-            if !list.is_empty() { items.push(section(.List, move list)) }
+            let list = as_list(text, r.marker)
+            if !list.is_empty() {
+                let count = std.bytes.count_byte(list, '\n') + 1
+                let meta = if count == 1 { "1 item" } else { "$count items" }
+                items.push(Section { kind: .List, preview: preview(list, 8), meta, text: list })
+            }
         }
     }
     if prefs.recent && !history.is_empty() {

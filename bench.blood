@@ -1,0 +1,37 @@
+namespace ctrlwheel
+
+// Synthetic clipboard data keeps profiling independent of the desktop.
+pub fn bench_open_csv(mut b: std.perf.Bencher) -> u64 {
+    let .Ok(r) = try rules() else { return 0 }
+    let text = "widget,500,blue,ready to ship\r\n".repeat(5000)
+    let sum: u64 = 0
+    while b.step() {
+        let history: Vec<str> = []
+        let items = prepare_sections(text, Settings {}, mut history, r)
+        sum += items[0].text.len() + items[2].text.len()
+    }
+    sum
+}
+
+pub fn bench_plain_preview(mut b: std.perf.Bencher) -> u64 {
+    let .Ok(r) = try rules() else { return 0 }
+    let text = "one long line of plain text for the preview\n".repeat(5000)
+    let prefs = Settings { table: false, list: false, recent: false }
+    let sum: u64 = 0
+    while b.step() {
+        let history: Vec<str> = []
+        let items = prepare_sections(text, prefs, mut history, r)
+        sum += items[0].preview.len() + items[0].text.len()
+    }
+    sum
+}
+
+pub fn bench_formats(mut b: std.perf.Bencher) -> u64 {
+    let s = std.text.join(Vec.filled(5000, "A&B\t 42\tx, y\tПривет-привет-привет\t12345"), "\n")
+    let acc: u64 = 0
+    while b.step() {
+        let f = windows_formats(.Table, s)
+        acc += f.html.len() + f.rtf.len()
+    }
+    acc
+}

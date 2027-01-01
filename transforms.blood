@@ -12,117 +12,163 @@ priv fn rules() -> Rules fails { regex.Refused } {
     }
 }
 
-priv fn normalized(text: str) -> str {
-    if !text.contains("\r") { return text.clone() }
-    text.replace("\r\n", "\n").replace("\r", "\n")
+// Borrow LF input directly. Convert CRLF or bare CR once per clipboard read.
+priv fn with_lf<T>(text: str, use_text: (str) -> T) -> T {
+    if !text.contains("\r") { return use_text(text) }
+    let lf = text.replace("\r\n", "\n")
+    if lf.contains("\r") { lf = lf.replace_ascii_byte('\r', '\n') }
+    use_text(lf)
 }
 
 // Character limits must never split the UTF-8 bytes of a copied character.
-priv fn prefix(text: str, limit: u64) -> str {
+priv fn prefix(text: str, limit: u64) -> view str from { text } {
     if text.len() > limit {
+        if text.is_char_boundary(limit) && text[0..limit].is_ascii() { return text[0..limit] }
         let n: u64 = 0
         for pair in text.char_indices() {
-            if n == limit { return text[0..pair.0].clone() }
+            if n == limit { return text[0..pair.0] }
             n += 1
         }
     }
-    text.clone()
+    text
 }
 
 priv fn remember(mut history: Vec<str>, text: str) {
+    with_lf(text) { lf => remember_lf(mut history, lf) }
+}
+
+priv fn remember_lf(mut history: Vec<str>, text: str) {
     if text.trim_view().is_empty() { return }
-    let item = prefix(normalized(text), 200000)
+    let item = prefix(text, 200000)
+    if !history.is_empty() && history[0] == item { return }
     if history.find_index({ old => old == item }) is .Some(i) {
         let _ = history.try_remove(i)
     }
-    history.insert(0, move item) catch { NotFound {} => return }
+    history.insert(0, item.to_owned()) catch { NotFound {} => return }
     history.truncate(10)
 }
 
-priv fn as_list(lines: Vec<str>, marker: regex.Matcher) -> str {
+priv fn as_list(text: str, marker: regex.Matcher) -> str {
     let result = ""
-    for line in lines {
+    for line in text.lines_views() {
         let s = line.trim_view()
+        if s.is_empty() { continue }
         let start = if regex.find(marker, s) is .Some(span) { span.hi } else { 0 }
-        let item = s[start..s.len()].trim_view()
-        if item.is_empty() { continue }
+        if start == s.len() { continue }
         if !result.is_empty() { result.push("\n") }
         result.push("• ")
-        result.push(item)
+        result.push(s[start..s.len()])
     }
     result
 }
 
-priv fn csv_rows(text: str) -> Vec<Vec<str>> fails { csv.Error, std.Malformed } {
+// Feed complete records to the CSV parser so quotes can span lines. Reuse its
+// record storage and write TSV directly instead of retaining a matrix of cells.
+priv fn csv_table(text: str) -> Option<str> fails { csv.Error, std.Malformed } {
     let cursor = csv.Cursor.new(csv.bom_len(text), 1)
     let record = csv.OwnedRecord.new()
-    let rows: Vec<Vec<str>> = []
+    let width: u64 = 0
+    let rows: u64 = 0
+    let out = ""
     while cursor.next_record(text, csv.Options.rfc4180(), mut record)? is .Some(row) {
+        if row.fields == 0 { continue }
         if row.fields == 1 && std.text.from_utf8_slice(record.field(0))?.trim_view().is_empty() {
             continue
         }
-        let cells: Vec<str> = []
-        for i in 0..row.fields {
+        if rows == 0 { width = row.fields }
+        if width < 2 || row.fields != width { return .None }
+        if rows > 0 { out.push("\n") }
+        for i in 0..width {
+            if i > 0 { out.push("\t") }
             let cell = std.text.from_utf8_slice(record.field(i))?
-            cells.push(cell.replace("\n", " "))
+            if cell.contains("\n") { cell = cell.replace_ascii_byte('\n', ' ') }
+            out.push(cell.trim_view())
         }
-        rows.push(move cells)
+        rows += 1
     }
-    rows
+    if rows < 2 { .None } else { .Some(out) }
 }
 
-priv fn aligned_row(line: str, columns: regex.Matcher) -> Vec<str> {
+priv fn aligned_row(line: str, columns: regex.Matcher) -> Vec<view str> from { line } {
     let s = line.trim_view()
-    let cells: Vec<str> = []
+    let cells: Vec<view str> = []
     let pos: u64 = 0
     let gaps = regex.find_all(columns, s)
     for i in 0..gaps.len() {
         let gap = gaps[i]
-        cells.push(s[pos..gap.lo].clone())
+        let cell: view str = s[pos..gap.lo]
+        cells.push(cell)
         pos = gap.hi
     }
-    cells.push(s[pos..s.len()].clone())
+    let last: view str = s[pos..s.len()]
+    cells.push(last)
     cells
 }
 
-priv fn markdown_row(line: str) -> Vec<str> {
-    let s = line.trim()
-    let left = s.strip_prefix("|") ?? s.clone()
-    (left.strip_suffix("|") ?? left.clone()).split("|")
+priv fn markdown_row(line: str) -> Vec<view str> from { line } {
+    let cells = line.split_views("|")
+    if cells[0].trim_view().is_empty() { let _ = cells.try_remove(0) }
+    if cells.len() > 1 && cells[cells.len() - 1].trim_view().is_empty() { cells.truncate(cells.len() - 1) }
+    cells
 }
 
 priv fn divider(cell: str) -> bool {
     let s = cell.trim().trim_matches(":")
-    !s.is_empty() && s.replace("-", "").is_empty()
+    !s.is_empty() && s.count("-") == s.len()
+}
+
+@derive(Copy, Eq)
+priv enum TableStyle { Tabs, Markdown, Aligned }
+
+// Each split borrows just the current line. A Markdown divider sets
+// the expected width but contributes no output row.
+priv fn append_row(mut out: str, line: str, style: TableStyle, columns: regex.Matcher, n: u64) -> (u64, bool) {
+    let cells = match style {
+        .Tabs => line.split_views("\t")
+        .Markdown => markdown_row(line)
+        .Aligned => aligned_row(line, columns)
+    }
+    if n == 1 && style == .Markdown && cells.all({ cell => divider(cell) }) {
+        return (cells.len(), true)
+    }
+    if n > 0 { out.push("\n") }
+    for i in 0..cells.len() {
+        if i > 0 { out.push("\t") }
+        out.push(cells[i].trim_view())
+    }
+    (cells.len(), false)
 }
 
 // Only rectangular input is offered as a table. Excel and Numbers accept tab-separated cells.
-priv fn as_table(lines: Vec<str>, columns: regex.Matcher) -> Option<str> {
+priv fn as_table(text: str, columns: regex.Matcher) -> Option<str> {
+    let lines = text.lines_views()
+    lines.retain { line => !line.trim_view().is_empty() }
     if lines.len() < 2 { return .None }
-    let rows: Vec<Vec<str>> = []
-    if lines.all({ s => s.contains("\t") }) {
-        for line in lines { rows.push(line.split("\t")) }
+    let style: TableStyle = if lines.all({ s => s.contains("\t") }) {
+        .Tabs
     } else if lines.all({ s => s.contains("|") }) {
-        for line in lines { rows.push(markdown_row(line)) }
-        if rows[1].len() == rows[0].len() && rows[1].all(divider) {
-            let _ = rows.try_remove(1)
-        } else if !lines.all({ s => s.trim_view().starts_with("|") }) {
-            return .None
-        }
-    } else if lines.all({ s => s.contains(",") && !s.contains("\t") }) {
-        rows = csv_rows(std.text.join(lines, "\n")) ?? []
+        .Markdown
     } else {
-        for line in lines { rows.push(aligned_row(line, columns)) }
+        // A quoted field can span physical lines without a comma on each.
+        if text.contains(",") && !text.contains("\t") {
+            let table = csv_table(text) ?? .None
+            if table.is_some() || lines.all({ s => s.contains(",") }) { return table }
+        }
+        .Aligned
     }
-    if rows.len() < 2 || rows[0].len() < 2 { return .None }
-    let width = rows[0].len()
+
     let out = ""
-    for row in rows {
-        if row.len() != width { return .None }
-        if !out.is_empty() { out.push("\n") }
-        for i in 0..width {
-            if i > 0 { out.push("\t") }
-            out.push(row[i].trim_view())
+    let width: u64 = 0
+    for n in 0..lines.len() {
+        let (count, separator) = append_row(mut out, lines[n], style, columns, n)
+        if n == 0 { width = count }
+        if width < 2 || count != width { return .None }
+        if n == 1 && style == .Markdown {
+            if separator {
+                if lines.len() == 2 { return .None }
+            } else if !lines.all({ s => s.trim_view().starts_with("|") }) {
+                return .None
+            }
         }
     }
     .Some(out)

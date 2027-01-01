@@ -3,18 +3,22 @@ namespace ctrlwheel
 test "wheel follows enabled sections in order and preserves plain text bytes" {
     let r = rules()?
     let data = "A,B\r\n1,2"
-    let items = sections(data, Settings {}, ["hello"], r)
+    let history: Vec<str> = ["hello"]
+    let items = prepare_sections(data, Settings {}, mut history, r)
+    assert history[0] == "A,B\n1,2"
     assert items.len() == 4 && items[0].kind == .Table
     assert items[0].meta == "2 rows × 2 columns"
     assert items[1].text == data && items[2].kind == .List
     assert items[3].kind == .Recent
-    assert sections("x", Settings { plain: false, list: false, recent: false }, ["y"], r).is_empty()
+    assert prepare_sections("x", Settings { plain: false, list: false, recent: false }, mut history, r).is_empty()
+    assert history.len() == 2
 }
 
 test "screen edges, the center and history rows share rendering coordinates" {
     let r = rules()?
     let screen = Rect { x: -1440.0, y: 50.0, width: 1440.0, height: 900.0 }
-    let items = sections("", Settings {}, ["first", "second"], r)
+    let history: Vec<str> = ["first", "second"]
+    let items = prepare_sections("", Settings {}, mut history, r)
     let w = layout(move items, Point { x: -3.0, y: 60.0 }, screen)
     assert panel_top(w, 80.0) > 0.0 && w.center.x <= -170.0
     assert hit(w, w.center) == .Some(Aim {})
@@ -32,7 +36,7 @@ test "a long history never pushes a short text preview above the wheel" {
     let screen = Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }
     let history: Vec<str> = ["0","1","2","3","4","5","6","7","8","9"]
     let cursor = Point { x: 700.0, y: 260.0 }
-    let items = sections("a,b\n1,2", Settings {}, history, r)
+    let items = prepare_sections("a,b\n1,2", Settings {}, mut history, r)
     let w = layout(move items, cursor, screen)
     assert w.center.y == cursor.y
     assert panel_top(w, 28.0) < 0.0
@@ -42,4 +46,19 @@ test "a long history never pushes a short text preview above the wheel" {
     w.aim = Aim { index: .Some(3) }
     let y = w.center.y + panel_top(w, card_height(w.items[3])) - 56.0
     assert hit(w, Point { x: 700.0, y }) == .Some(Aim { index: .Some(3), row: 1 })
+}
+
+test "preview limits are independent of paste contents and row counts" {
+    let r = rules()?
+    let text = "Я".repeat(149)
+    let source = "$text🐈z\r\n\r\nA\tB\r4\n5\n6\n7\n8\n9"
+    let history: Vec<str> = []
+    let plain = prepare_sections(source, Settings { table: false, list: false }, mut history, r)
+    assert plain[0].text == source && plain[0].preview.len() == 8
+    assert plain[0].preview[0] == "$text🐈"
+    assert plain[0].preview[1] == "" && plain[0].preview[2] == "A    B"
+    assert plain[0].preview[7] == "8"
+    let rows = prepare_sections("a,b\n".repeat(12), Settings {}, mut history, r)
+    assert rows[0].preview.len() == 6 && rows[0].meta == "12 rows × 2 columns"
+    assert rows[2].preview.len() == 8 && rows[2].meta == "12 items"
 }

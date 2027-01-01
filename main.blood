@@ -59,7 +59,7 @@ priv fn clipboard() -> str needs { Desktop } {
     if size == 0 { return "" }
     buf = Vec.filled(size, 0)
     if Desktop.read_clipboard(mut buf) != size { return "" }
-    std.text.from_utf8(buf) ?? ""
+    Vec.into_str(move buf) ?? ""
 }
 
 priv fn draw_preview(w: Wheel, prefs: Settings) needs { Desktop } {
@@ -93,9 +93,7 @@ priv fn draw_preview(w: Wheel, prefs: Settings) needs { Desktop } {
 }
 
 priv fn show_wheel(mut app: App, point: Point) needs { Desktop } {
-    let text = clipboard()
-    if app.prefs.recent { remember(mut app.history, text) }
-    let items = sections(text, app.prefs, app.history, app.rules)
+    let items = prepare_sections(clipboard(), app.prefs, mut app.history, app.rules)
     if items.is_empty() {
         app.phase = .Original
         return
@@ -125,7 +123,8 @@ priv fn pick(app: App) needs { Desktop } {
     let text = if item.kind == .Recent { app.history[aim.row] } else { item.text }
     if std.os.target() == .Windows {
         let formats = windows_formats(item.kind, text)
-        Desktop.paste_formats(normalized(text).replace("\n", "\r\n"), formats.html, formats.rtf)
+        let crlf = with_lf(text) { lf => lf.replace("\n", "\r\n") }
+        Desktop.paste_formats(crlf, formats.html, formats.rtf)
     } else {
         Desktop.paste(false, text)
     }

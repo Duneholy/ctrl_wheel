@@ -23,19 +23,19 @@ test "history deduplicates, normalizes and keeps the last ten" {
 
 test "list keeps unmarked text and removes only leading markers" {
     let r = rules()?
-    let lines: Vec<str> = ["A. Раз", "  15) два", "• три", "", "  --four", "-4", "● пять"]
+    let lines = "A. Раз\n  15) два\n• три\n\n  --four\n-4\n● пять"
     assert as_list(lines, r.marker) == "• Раз\n• два\n• три\n• --four\n• -4\n• пять"
 }
 
 test "tables accept TSV, quoted CSV, Markdown, and aligned columns" {
     let r = rules()?
     let expect = "Имя\tQty\nA\t2"
-    assert as_table(["Имя \tQty", " A\t 2"], r.columns) == .Some(expect.clone())
-    assert as_table(["Имя   Qty", "A  2"], r.columns) == .Some(expect.clone())
-    assert as_table(["| Имя | Qty |", "|:---|---:|", "|A|2|"], r.columns) == .Some(expect)
-    assert as_table(["x,y", "\"a,b\",2"], r.columns) == .Some("x\ty\na,b\t2")
-    assert as_table(["x,y", "a,b,c"], r.columns).is_none()
-    assert as_table(["no", "table"], r.columns).is_none()
+    assert as_table("Имя \tQty\n A\t 2", r.columns) == .Some(expect.clone())
+    assert as_table("Имя   Qty\nA  2", r.columns) == .Some(expect.clone())
+    assert as_table("| Имя | Qty |\n|:---|---:|\n|A|2|", r.columns) == .Some(expect)
+    assert as_table("x,y\n\"a,b\",2", r.columns) == .Some("x\ty\na,b\t2")
+    assert as_table("x,y\na,b,c", r.columns).is_none()
+    assert as_table("no\ntable", r.columns).is_none()
 }
 
 test "Windows settings migrate without changing disabled options or startup" {
@@ -56,4 +56,25 @@ test "Windows offers safe Unicode HTML and RTF only for structured pastes" {
     assert list.rtf.is_empty() && windows_formats(.Plain, "<li>").html.is_empty()
     let wrapped = cf_html("Ю")
     assert wrapped.contains("EndHTML:${offset_field(wrapped.len())}\r\n")
+}
+
+test "tables skip blank lines but keep escaped quotes, empty cells and multiline fields" {
+    let r = rules()?
+    let csv = "name,note\n\nX,\"a, \"\"b\"\"\nmore, text\"\nY,"
+    assert as_table(csv, r.columns) == .Some("name\tnote\nX\ta, \"b\" more, text\nY\t")
+    assert as_table("name,note\nX,\"one\ntwo\"", r.columns) == .Some("name\tnote\nX\tone two")
+    assert as_table("Name  City\nA  Paris, FR", r.columns) == .Some("Name\tCity\nA\tParis, FR")
+    assert as_table("x,y\n1,\"missing quote", r.columns).is_none()
+    assert as_table("a|b\n---|---", r.columns).is_none()
+    assert as_table("a|b\nc|d", r.columns).is_none()
+    assert as_table("|foo||bar|\n|x|y|z|", r.columns) == .Some("foo\t\tbar\nx\ty\tz")
+    assert as_table("a\tb\n\t2\n3\t", r.columns) == .Some("a\tb\n\t2\n3\t")
+}
+
+test "history caps Unicode copies by characters and omits consecutive duplicates" {
+    let history: Vec<str> = []
+    let value = "x".repeat(199999)
+    remember(mut history, "$value🐈z")
+    remember(mut history, "$value🐈other")
+    assert history.len() == 1 && history[0] == "$value🐈"
 }
